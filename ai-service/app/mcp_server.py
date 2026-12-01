@@ -7,8 +7,9 @@
 停在确认卡片，等用户在前端确认后经 /resume 从 checkpoint 继续执行。MCP 调用是一次请求一次返回，没有这套
 「暂停—确认—恢复」的会话状态，直接暴露就会绕过用户确认。
 
-鉴权与 /chat 一致：每次调用都把用户 token 交给 Java 的 /users/me 校验（含黑名单、封禁），之后的 Java 请求都带这个
-token，权限仍由 Java 判定。HTTP 模式从请求头 Authorization 取 token，stdio 模式从环境变量 AI_MCP_USER_TOKEN 读。
+鉴权：每次调用都拿用户的会话 ID 调 Java 的 /users/me 校验（会话失效、封禁都会被拒），之后的 Java 请求都带这个
+会话 ID，权限仍由 Java 判定。会话 ID 就是浏览器登录后 Cookie CT_SESSION 的值；MCP 客户端不方便带 Cookie，
+所以 HTTP 模式从请求头 Authorization: Bearer <会话 ID> 取，stdio 模式从环境变量 AI_MCP_USER_TOKEN 读。
 工具结果和 agent 用的是同一份实现，同样经过 redact_untrusted 过滤间接注入。
 """
 from collections.abc import AsyncIterator, Callable
@@ -54,7 +55,7 @@ async def request_ctx(ctx: Context) -> RequestContext:
     else:  # stdio：本机单用户
         token = deps.settings.ai_mcp_user_token
     if not token:
-        raise ToolError("未提供用户 token：HTTP 模式请带 Authorization: Bearer <token>，stdio 模式请设置 AI_MCP_USER_TOKEN")
+        raise ToolError("未提供会话 ID：HTTP 模式请带 Authorization: Bearer <CT_SESSION 的值>，stdio 模式请设置 AI_MCP_USER_TOKEN")
     try:
         me = await deps.java.get_me(token)
     except JavaAuthError:

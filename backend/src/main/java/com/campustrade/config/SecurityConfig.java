@@ -2,7 +2,7 @@ package com.campustrade.config;
 
 import com.campustrade.common.ErrorCode;
 import com.campustrade.common.R;
-import com.campustrade.security.JwtAuthFilter;
+import com.campustrade.security.SessionAuthFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +28,7 @@ public class SecurityConfig {
 
     private static final String U = "/api/v1";
 
-    private final JwtAuthFilter jwtAuthFilter;
+    private final SessionAuthFilter sessionAuthFilter;
     private final ObjectMapper objectMapper;
 
     @Bean
@@ -38,6 +38,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        // 登录态在 Redis 会话里，不用 Servlet 的 HttpSession；Cookie 设了 SameSite=Lax，跨站请求不会带上，所以不再另做 CSRF token
         http.csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -62,7 +63,7 @@ public class SecurityConfig {
                                 write(resp, HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHORIZED))
                         .accessDeniedHandler((req, resp, ex) ->
                                 write(resp, HttpServletResponse.SC_FORBIDDEN, ErrorCode.FORBIDDEN)))
-                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(sessionAuthFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

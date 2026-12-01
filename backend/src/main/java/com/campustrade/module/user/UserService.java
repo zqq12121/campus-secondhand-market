@@ -44,7 +44,7 @@ import com.campustrade.module.user.mapper.CreditLogMapper;
 import com.campustrade.module.user.mapper.UserBlockMapper;
 import com.campustrade.module.user.mapper.UserFollowMapper;
 import com.campustrade.module.user.mapper.UserMapper;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import com.campustrade.security.TokenType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -77,7 +77,7 @@ public class UserService {
     private final CreditAppealMapper appealMapper;
     private final SensitiveWordService sensitiveWordService;
     private final PasswordEncoder passwordEncoder;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
     private final AuthService authService;
 
     public User require(long id) {
@@ -185,7 +185,7 @@ public class UserService {
         AuthService.checkPassword(newPwd);
         userMapper.update(new LambdaUpdateWrapper<User>().eq(User::getId, id)
                 .set(User::getPasswordHash, passwordEncoder.encode(newPwd)));
-        tokenStore.invalidateAll(TokenType.USER, id);
+        sessionStore.invalidateAll(TokenType.USER, id);
         return authService.loginResp(u);
     }
 

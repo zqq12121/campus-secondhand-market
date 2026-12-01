@@ -36,6 +36,6 @@ public final class AuthDtos {
                               String creditLevel, Integer status) {
     }
 
-    public record LoginResp(String token, long expiresIn, LoginUserVO user) {
+    public record LoginResp(long expiresIn, LoginUserVO user) {
     }
 }

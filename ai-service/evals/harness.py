@@ -1,7 +1,7 @@
 """评测用：直接跑真实的图（DeepSeek、Java、Redis 里的索引），不经过 HTTP。
 
 会话 checkpoint 和长期记忆用内存版，不读写线上用户的数据；每个问题开一个新会话。
-前置：Java 后端在运行、Redis 里已有规则和商品索引（ai-service 启动过）；AI_EVAL_TOKEN 是任一用户的 token。
+前置：Java 后端在运行、Redis 里已有规则和商品索引（ai-service 启动过）；AI_EVAL_TOKEN 是任一用户的会话 ID（Cookie CT_SESSION 的值）。
 """
 import uuid
 from typing import Any

@@ -46,7 +46,7 @@ export const userApi = {
   me: (opts?: RequestOptions) => http.get<MeProfile>('/users/me', undefined, opts),
   updateMe: (body: MeUpdateBody) => http.put<MeProfile>('/users/me', body),
   changePassword: (oldPassword: string, newPassword: string) =>
-    http.put<{ token: string; expiresIn: number }>('/users/me/password', { oldPassword, newPassword }),
+    http.put<{ expiresIn: number }>('/users/me/password', { oldPassword, newPassword }),
   creditLogs: (q: PageQuery) => http.get<PageResult<CreditLog>>('/users/me/credit-logs', q),
   appealCredit: (logId: Id, reason: string) => http.post<CreditAppeal>(`/users/me/credit-logs/${logId}/appeal`, { reason }),
   creditAppeals: (q: PageQuery) => http.get<PageResult<CreditAppeal>>('/users/me/credit-appeals', q),

@@ -1,7 +1,7 @@
 """Agent 轨迹评测：走真实的图，按 evals/trajectory.jsonl 里的约束检查工具调用序列（判定逻辑见 evals/trajectory.py）。
 
 前置：Java 后端在运行、Redis 里已有索引、配置了 DEEPSEEK_API_KEY。
-用法：AI_EVAL_TOKEN=<用户 token> uv run python -m evals.run_trajectory
+用法：AI_EVAL_TOKEN=<会话 ID，即 Cookie CT_SESSION 的值> uv run python -m evals.run_trajectory
 """
 import asyncio
 import json

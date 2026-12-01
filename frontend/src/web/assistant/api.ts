@@ -1,7 +1,7 @@
 /** 校园二手助手（Python ai-service，前缀 /api/v1/ai）：SSE 对话、确认卡片回调、我的偏好 */
 import { ApiError } from '@/shared/request'
 import type { Id } from '@/shared/types'
-import { http, USER_TOKEN_KEY } from '../http'
+import { http } from '../http'
 
 export interface AssistantGoods {
   id: Id
@@ -69,10 +69,10 @@ export const LISTING_DRAFT_KEY = 'ct_assistant_listing'
 
 /** POST 一个 SSE 接口，逐个事件回调。非 200 时抛 ApiError（含 401 / 429）。 */
 async function stream(path: string, body: unknown, onEvent: (e: StreamEvent) => void, signal?: AbortSignal) {
-  const token = localStorage.getItem(USER_TOKEN_KEY)
+  // 同源 fetch 默认带 Cookie，ai-service 从 Cookie 里取会话 ID
   const res = await fetch(BASE + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
   })

@@ -29,7 +29,7 @@ import com.campustrade.module.user.UserDtos.CreditLogVO;
 import com.campustrade.module.user.UserService;
 import com.campustrade.module.user.entity.User;
 import com.campustrade.module.user.mapper.UserMapper;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import com.campustrade.security.TokenType;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -56,7 +56,7 @@ public class AdminUserService {
     private final CreditService creditService;
     private final CommonService commonService;
     private final NotificationService notificationService;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
 
     @Data
     @EqualsAndHashCode(callSuper = true)
@@ -119,12 +119,12 @@ public class AdminUserService {
                 "原因：" + reason + "；期限：" + period(days), null, null);
     }
 
-    /** 封禁：token 全部失效，在售/待审商品下架；进行中订单不自动处理 */
+    /** 封禁：登录会话全部失效，在售/待审商品下架；进行中订单不自动处理 */
     @Transactional
     public void ban(long id, Integer days, String reason) {
         userService.require(id);
         punish(id, UserStatus.BANNED, days);
-        tokenStore.invalidateAll(TokenType.USER, id);
+        sessionStore.invalidateAll(TokenType.USER, id);
         goodsMapper.update(new LambdaUpdateWrapper<Goods>().eq(Goods::getSellerId, id)
                 .in(Goods::getStatus, GoodsStatus.ON_SALE, GoodsStatus.PENDING)
                 .set(Goods::getStatus, GoodsStatus.OFF_SHELF));

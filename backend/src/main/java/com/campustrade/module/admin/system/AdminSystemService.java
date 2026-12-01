@@ -20,7 +20,7 @@ import com.campustrade.module.admin.system.mapper.AdminUserMapper;
 import com.campustrade.module.admin.system.mapper.AdminUserRoleMapper;
 import com.campustrade.module.admin.system.mapper.OperationLogMapper;
 import com.campustrade.module.auth.AuthService;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import com.campustrade.security.TokenType;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Max;
@@ -62,7 +62,7 @@ public class AdminSystemService {
     private final AdminRolePermissionMapper rolePermissionMapper;
     private final OperationLogMapper logMapper;
     private final PasswordEncoder passwordEncoder;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
 
     // ---------------------------------------------------------------- DTO
 
@@ -174,7 +174,7 @@ public class AdminSystemService {
         bindRoles(id, req.roleIds());
     }
 
-    /** 不能停用自己，也不能停用最后一个启用中的超级管理员；停用后其 token 立即失效 */
+    /** 不能停用自己，也不能停用最后一个启用中的超级管理员；停用后其登录会话立即失效 */
     public void setAdminStatus(long operatorId, long id, int status) {
         AdminUser u = requireAdmin(id);
         if (status == 0) {
@@ -185,17 +185,17 @@ public class AdminSystemService {
         }
         adminMapper.update(new LambdaUpdateWrapper<AdminUser>().eq(AdminUser::getId, id).set(AdminUser::getStatus, status));
         if (status == 0) {
-            tokenStore.invalidateAll(TokenType.ADMIN, id);
+            sessionStore.invalidateAll(TokenType.ADMIN, id);
         }
     }
 
-    /** 重置密码后该管理员已登录的 token 全部失效 */
+    /** 重置密码后该管理员的登录会话全部失效 */
     public void resetPassword(long id, String password) {
         requireAdmin(id);
         AuthService.checkPassword(password);
         adminMapper.update(new LambdaUpdateWrapper<AdminUser>().eq(AdminUser::getId, id)
                 .set(AdminUser::getPasswordHash, passwordEncoder.encode(password)));
-        tokenStore.invalidateAll(TokenType.ADMIN, id);
+        sessionStore.invalidateAll(TokenType.ADMIN, id);
     }
 
     // ---------------------------------------------------------------- 角色与权限

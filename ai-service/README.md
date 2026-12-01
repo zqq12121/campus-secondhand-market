@@ -80,7 +80,7 @@ docker exec -i campus-trade-mysql sh -c 'mysql --default-character-set=utf8mb4 -
 
 ## 接口
 
-`POST /api/v1/ai/chat`，请求头 `Authorization: Bearer <用户 token>`。
+`POST /api/v1/ai/chat`，浏览器经 Nginx 同源访问，自动携带 Java 下发的登录 Cookie `CT_SESSION`。ai-service 直接读 Redis 里的 `session:user:{sid}` 校验登录，不再为鉴权调 Java；对话需要的昵称、校区等资料仍经 Java `/users/me` 获取，调 Java 时转发这个 Cookie。
 
 ```json
 { "conversationId": "可选，续聊时传上次 done 事件返回的值", "message": "帮我把这个卖了", "images": ["可选，最多 3 张"] }
@@ -252,7 +252,7 @@ AI_MCP_TRANSPORT=streamable-http uv run python -m app.mcp_server   # streamable 
 ```
 
 - **实现复用**：工具逻辑抽成接收 `RequestContext` 的普通 async 函数（`tools.*_impl`），LangChain 工具和 MCP 工具都调用它们。工具说明和参数说明直接取自 LangChain 工具的 docstring，两边只维护一份。依赖初始化（Redis、Java、embedding / 重排序、索引）与 FastAPI 共用 `app/deps.py` 的 `build_deps`。MCP 进程只读索引，不跑后台同步，所以要先启动过一次 ai-service，把规则和商品索引建好。
-- **鉴权**：每次调用都把用户 token 交给 Java 的 `/users/me` 校验，之后的 Java 请求都带这个 token，权限仍由 Java 判定。HTTP 模式从请求头 `Authorization: Bearer <token>` 取 token；stdio 模式是本机单用户，从环境变量 `AI_MCP_USER_TOKEN` 读。工具结果同样经过 `redact_untrusted` 过滤间接注入。
+- **鉴权**：每次调用都拿用户的会话 ID（浏览器登录后 Cookie `CT_SESSION` 的值）调 Java 的 `/users/me` 校验，之后的 Java 请求都带这个会话，权限仍由 Java 判定。MCP 客户端不方便带 Cookie，所以 HTTP 模式从请求头 `Authorization: Bearer <会话 ID>` 取；stdio 模式是本机单用户，从环境变量 `AI_MCP_USER_TOKEN` 读。工具结果同样经过 `redact_untrusted` 过滤间接注入。
 - **为什么不暴露写工具**：`draft_want_post` 和 `suggest_listing` 靠 LangGraph 的 `interrupt()` 停在确认卡片，用户确认后经 `/resume` 从 checkpoint 继续执行。MCP 调用是一次请求一次返回，没有这套「暂停—确认—恢复」机制，直接暴露就绕过了用户确认。
 - MCP 调用不走 `/chat` 的限流和会话锁。HTTP 模式默认只监听 127.0.0.1，对外开放前要加限流。
 
@@ -265,7 +265,7 @@ Claude Desktop（stdio）的 `claude_desktop_config.json`：
       "command": "uv",
       "args": ["--directory", "/绝对路径/ai-service", "run", "python", "-m", "app.mcp_server"],
       "env": {
-        "AI_MCP_USER_TOKEN": "<用户 token>",
+        "AI_MCP_USER_TOKEN": "<会话 ID>",
         "BACKEND_BASE_URL": "http://localhost:8080",
         "REDIS_HOST": "localhost"
       }
@@ -283,7 +283,7 @@ Cursor 等支持远程 MCP 的客户端，可以连 streamable HTTP（以 `~/.cu
   "mcpServers": {
     "campus-trade": {
       "url": "http://127.0.0.1:8093/mcp",
-      "headers": { "Authorization": "Bearer <用户 token>" }
+      "headers": { "Authorization": "Bearer <会话 ID>" }
     }
   }
 }

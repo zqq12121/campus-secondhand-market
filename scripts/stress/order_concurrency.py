@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["httpx>=0.27", "pyjwt>=2.8"]
+# dependencies = ["httpx>=0.27"]
 # ///
 """
 订单与资金的并发压测：只对本机开发环境（docker compose --profile app，PAY_MODE=mock）运行。
@@ -10,7 +10,7 @@
     uv run scripts/stress/order_concurrency.py --cleanup  # 只清理压测数据
 
 做法：
-- 直接往库里插压测用户（id 7000000 起）和商品，用 .env 里的 JWT_USER_SECRET 签发 token，绕过注册和登录限流。
+- 直接往库里插压测用户（id 7000000 起）和商品，并往 Redis 里直接写登录会话（键格式同 SessionStore），绕过注册和登录限流。
 - 每个场景并发打真实接口（经 Nginx :8088），结束后查库核对不变量，而不是只看接口返回。
 - 每次运行前先清理上一次的压测数据；脚本不会碰 id 段以外的数据。
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import secrets
 import subprocess
 import time
 import uuid
@@ -27,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
-import jwt
 
 BASE_URL = os.environ.get("STRESS_BASE_URL", "http://localhost:8088")
 MYSQL_CONTAINER = os.environ.get("STRESS_MYSQL_CONTAINER", "campus-trade-mysql")
@@ -76,10 +76,13 @@ def redis(*args: str) -> str:
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
-def token(secret: str, user_id: int) -> str:
-    now = time.time()
-    return jwt.encode({"sub": str(user_id), "jti": str(uuid.uuid4()), "iat": int(now),
-                       "iatMs": int(now * 1000), "exp": int(now) + 3600}, secret, algorithm="HS256")
+def create_sessions(user_ids: range | list[int]) -> dict[int, str]:
+    """一次 redis-cli 批量写入登录会话（1 小时过期），返回 用户 ID → 会话 ID。"""
+    sids = {uid: secrets.token_urlsafe(32) for uid in user_ids}
+    cmds = "".join(f"SET session:user:{sid} {uid} EX 3600\n" for uid, sid in sids.items())
+    subprocess.run(["docker", "exec", "-i", REDIS_CONTAINER, "redis-cli"], input=cmds,
+                   capture_output=True, text=True, check=True)
+    return sids
 
 
 @dataclass
@@ -92,17 +95,14 @@ class Resp:
 
 
 class Api:
-    def __init__(self, secret: str, concurrency: int) -> None:
-        self.secret = secret
+    def __init__(self, sessions: dict[int, str], concurrency: int) -> None:
+        self.sessions = sessions
         self.client = httpx.AsyncClient(base_url=BASE_URL, timeout=30,
                                         limits=httpx.Limits(max_connections=concurrency,
                                                             max_keepalive_connections=concurrency))
-        self.tokens: dict[int, str] = {}
 
     def auth(self, user_id: int) -> dict[str, str]:
-        if user_id not in self.tokens:
-            self.tokens[user_id] = token(self.secret, user_id)
-        return {"Authorization": f"Bearer {self.tokens[user_id]}"}
+        return {"Cookie": f"CT_SESSION={self.sessions[user_id]}"}
 
     async def call(self, method: str, path: str, user_id: int | None = None, **kw: object) -> Resp:
         headers = self.auth(user_id) if user_id else {}
@@ -392,7 +392,8 @@ async def main() -> int:
         print("需要 PAY_MODE=mock（模拟收银台）才能压测支付场景")
         return 2
     seed_users()
-    api = Api(env["JWT_USER_SECRET"], concurrency=max(args.buyers, args.repeats, args.race_orders * 2))
+    sessions = create_sessions([SELLER_ID, *range(BUYER_BASE, BUYER_BASE + BUYER_COUNT)])
+    api = Api(sessions, concurrency=max(args.buyers, args.repeats, args.race_orders * 2))
     try:
         results = [
             await s_flash_single(api, args.buyers),

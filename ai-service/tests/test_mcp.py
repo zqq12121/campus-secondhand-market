@@ -98,5 +98,5 @@ async def test_http_mode_reads_bearer_token_from_header() -> None:
     assert ctx.token == "good" and ctx.user["id"] == "7"
     with pytest.raises(ToolError, match="登录已失效"):
         await request_ctx(fake_context(d, {"authorization": "Bearer bad"}))
-    with pytest.raises(ToolError, match="未提供用户 token"):
+    with pytest.raises(ToolError, match="未提供会话 ID"):
         await request_ctx(fake_context(deps(token="good"), {}))

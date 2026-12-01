@@ -4,7 +4,7 @@
  * - Mock 模式：没有 WebSocket 服务，改为每 5 秒轮询未读数，聊天页自己轮询消息。
  */
 import { Client, type IMessage } from '@stomp/stompjs'
-import { USER_TOKEN_KEY } from './http'
+import { USER_LOGIN_FLAG_KEY } from './http'
 import type { ChatMessage, NotificationItem } from '@/shared/types'
 
 export interface MessageEvent {
@@ -47,12 +47,11 @@ function emit<K extends keyof Handlers>(type: K, payload: Parameters<Handlers[K]
 
 export function connect() {
   if (USE_MOCK || client?.active) return
-  const token = localStorage.getItem(USER_TOKEN_KEY)
-  if (!token) return
+  if (localStorage.getItem(USER_LOGIN_FLAG_KEY) !== '1') return
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   client = new Client({
     brokerURL: `${proto}://${location.host}/ws`,
-    connectHeaders: { Authorization: `Bearer ${token}` },
+    // 握手请求是同源的，浏览器自动带上登录 Cookie，不用再传 token
     heartbeatIncoming: 10000,
     heartbeatOutgoing: 10000,
     reconnectDelay: 5000,

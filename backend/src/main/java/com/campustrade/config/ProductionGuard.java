@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * 生产环境（SPRING_PROFILES_ACTIVE=prod）启动自检：配置不安全或不可用时直接拒绝启动，
- * 避免带着示例密钥、模拟支付、关闭的邮件上线。
+ * 避免带着示例密码、明文 Cookie、模拟支付、关闭的邮件上线。
  */
 @Slf4j
 @Component
@@ -34,12 +34,8 @@ public class ProductionGuard implements InitializingBean {
 
     static List<String> check(AppProperties p) {
         List<String> problems = new ArrayList<>();
-        String userSecret = p.jwt().userSecret();
-        String adminSecret = p.jwt().adminSecret();
-        if (isPlaceholder(userSecret) || isPlaceholder(adminSecret)) {
-            problems.add("JWT_USER_SECRET / JWT_ADMIN_SECRET 仍是示例值，请用 openssl rand -base64 48 生成");
-        } else if (userSecret.equals(adminSecret)) {
-            problems.add("JWT_USER_SECRET 与 JWT_ADMIN_SECRET 不能相同");
+        if (!p.session().cookieSecure()) {
+            problems.add("SESSION_COOKIE_SECURE=false 时登录 Cookie 会经明文 HTTP 发送；生产环境走 HTTPS，请设为 true");
         }
         if (p.adminInit().password() != null && !p.adminInit().password().isEmpty()
                 && (isPlaceholder(p.adminInit().password()) || p.adminInit().password().length() < 12)) {

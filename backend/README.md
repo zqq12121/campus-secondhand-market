@@ -1,6 +1,6 @@
 # 校园二手交易平台 · 后端
 
-Spring Boot 3.5 + MyBatis-Plus + Spring Security（JWT）+ MySQL 8 + Redis + RabbitMQ + WebSocket（STOMP），按 `docs/接口文档.md` 实现。
+Spring Boot 3.5 + MyBatis-Plus + Spring Security（Redis 会话 + HttpOnly Cookie）+ MySQL 8 + Redis + RabbitMQ + WebSocket（STOMP），按 `docs/接口文档.md` 实现。
 
 ## 当前进度：V1.4（P0 / P1 / P2 全部完成）
 
@@ -124,7 +124,7 @@ set -a && source .env && set +a && docker compose --profile app up -d --build
 com.campustrade
 ├── common        统一响应、错误码、分页、状态常量、全局异常
 ├── config        配置属性、Jackson、MyBatis-Plus、Security、WebSocket、静态资源
-├── security      JWT 签发/解析、HTTP 过滤器、STOMP 鉴权、token 失效（Redis）
+├── security      Redis 会话（SessionStore）、Cookie 过滤器、STOMP 鉴权
 ├── infra         限流、邮件、敏感词 DFA、本地文件存储、在线状态、实时推送、mq（延时队列）
 └── module        按业务分包：auth、user、common、goods、want、chat、order、pay、aftersale、review、report、notification、admin
     ├── <模块>/entity、<模块>/mapper   该模块拥有的表（与 sql/schema.sql 对应）
@@ -147,7 +147,7 @@ com.campustrade
 - **支付与取消并发**：支付入账先 `SELECT ... FOR UPDATE` 锁订单再改支付单，和取消（先改订单、再关支付单）的加锁顺序一致，不会死锁；取消先提交时入账走「关单后到账自动退款」。发起支付同样先锁订单，并发点击不会重复插入支付单。
 - **并发压测**：`uv run scripts/stress/order_concurrency.py`（需先用 `--profile app` 启动、`PAY_MODE=mock`），覆盖抢购、幂等、重复回调、支付与取消赛跑、重复确认收货，结束后查库核对不变量。
 - **售后暂停自动确认**：不加字段。自动确认时间 = 交货时间 + 7 天 + 历次已关闭的收货前退款持续时长。
-- **实时推送**：STOMP 简单代理，`/user/queue/messages|notifications|errors`；推送在事务提交后发送，CONNECT 帧用用户端 JWT 鉴权。
+- **实时推送**：STOMP 简单代理，`/user/queue/messages|notifications|errors`；推送在事务提交后发送，握手时带上用户端会话 Cookie，CONNECT 帧校验该会话。
 - **审核策略**：敏感词未命中且信用分 ≥ 80 时直接上架，其余转人工审核，每次都写 `audit_record`。
 - **求购匹配**：商品进入在售状态后（自动审核通过或人工审核通过），在事务提交后异步匹配同校、同二级分类、价格落在预算内的进行中求购，排除卖家本人和拉黑了卖家的求购者，单个商品最多通知 100 个求购帖。Redis 记录「求购帖 + 商品」，30 天内不重复通知。
 - **P2 异步通知**：求购匹配、关注上新、降价提醒、邮件副本都在事务提交后用 `CompletableFuture` 异步执行，失败只记日志；Redis 记去重键，避免重复打扰。

@@ -6,7 +6,7 @@
 
 | 模块 | 内容 |
 | --- | --- |
-| 账号 | 校园邮箱验证码注册 / 找回密码（图形验证码防刷），JWT 登录，连续失败 3 次要求图形验证码、5 次锁定 |
+| 账号 | 校园邮箱验证码注册 / 找回密码（图形验证码防刷），Redis 会话 + HttpOnly Cookie 登录，连续失败 3 次要求图形验证码、5 次锁定 |
 | 商品 | 发布 / 草稿 / 编辑 / 上下架，敏感词 + 信用分自动审核，MySQL 或 Elasticsearch 全文检索、热搜，收藏与降价提醒，猜你喜欢 |
 | 求购 | 求购广场、到期自动过期、商品上架后异步匹配求购并通知、「我有」响应计数 |
 | 聊天 | WebSocket（STOMP）实时消息、商品卡片、在线状态、站外交易风险提示 |
@@ -32,7 +32,7 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| [backend](backend/README.md) | Spring Boot 3.5 + MyBatis-Plus + Spring Security（JWT）+ Redis + RabbitMQ + WebSocket |
+| [backend](backend/README.md) | Spring Boot 3.5 + MyBatis-Plus + Spring Security（Redis 会话 + Cookie）+ Redis + RabbitMQ + WebSocket |
 | [frontend](frontend/README.md) | Vue 3 + TypeScript + Vite + Element Plus + Pinia；用户端和后台两个入口，自带 Mock 后端 |
 | [ai-service](ai-service/README.md) | Python 3.11 + FastAPI + LangGraph，DeepSeek 模型，本地 bge-small-zh 向量 |
 | [docs/阅读指南.md](docs/阅读指南.md) | 从零读懂项目：包结构约定、模块地图、推荐阅读顺序、关键流程的代码路线、中间件用途 |

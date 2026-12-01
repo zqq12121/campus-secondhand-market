@@ -1,4 +1,6 @@
-"""调用 Java 后端 /api/v1 接口。所有用户相关请求都带用户自己的 token，权限由 Java 判定。
+"""调用 Java 后端 /api/v1 接口。所有用户相关请求都转发用户自己的会话 Cookie，权限由 Java 判定。
+
+参数名 token 指的是会话 ID（Cookie CT_SESSION 的值），沿用旧名以免改动所有调用方。
 
 容错：连接级重试（只重试建连失败，请求还没发出去，POST 也安全）+ 熔断器。
 """
@@ -8,9 +10,11 @@ from typing import Any
 
 import httpx
 
+from app.session import USER_COOKIE
+
 
 class JavaAuthError(Exception):
-    """token 无效、过期或已登出（Java 返回 401）。"""
+    """会话无效、过期或已登出（Java 返回 401）。"""
 
 
 class JavaApiError(Exception):
@@ -81,7 +85,7 @@ class JavaClient:
         return await self._request("POST", path, token, json={k: v for k, v in body.items() if v is not None})
 
     async def _request(self, method: str, path: str, token: str | None, **kwargs: Any) -> Any:
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = {"Cookie": f"{USER_COOKIE}={token}"} if token else {}
         if not self._breaker.allow():
             raise JavaApiError(503, "服务暂不可用")
         try:

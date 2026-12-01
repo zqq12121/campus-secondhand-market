@@ -1,6 +1,7 @@
 /**
- * axios 封装：统一解包 { code, message, data }、带 token、按接口文档 1.3 处理 401/403/429。
- * 用户端与后台各创建一个实例（token 存储键、前缀、未登录跳转都不同）。
+ * axios 封装：统一解包 { code, message, data }、按接口文档 1.3 处理 401/403/429。
+ * 登录凭证是后端写的 HttpOnly Cookie，同源请求由浏览器自动带上，页面脚本读不到也不用管。
+ * 用户端与后台各创建一个实例（登录标记键、前缀、未登录跳转都不同）。
  */
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
@@ -19,22 +20,17 @@ export interface RequestOptions {
 
 interface HttpConfig {
   baseURL: string
-  tokenKey: string
+  /** localStorage 里的"已登录"标记（只用于前端路由判断，不是凭证），收到 401 时清除 */
+  loginFlagKey: string
   onUnauthorized: () => void
 }
 
-export function createHttp({ baseURL, tokenKey, onUnauthorized }: HttpConfig) {
+export function createHttp({ baseURL, loginFlagKey, onUnauthorized }: HttpConfig) {
   const instance = axios.create({
     baseURL,
     timeout: 15000,
     // 数组参数按接口文档写成重复键：conditionLevel=1&conditionLevel=2
     paramsSerializer: { indexes: null },
-  })
-
-  instance.interceptors.request.use((config) => {
-    const token = localStorage.getItem(tokenKey)
-    if (token) config.headers.Authorization = `Bearer ${token}`
-    return config
   })
 
   async function request<T>(config: AxiosRequestConfig, opts: RequestOptions = {}): Promise<T> {
@@ -46,7 +42,7 @@ export function createHttp({ baseURL, tokenKey, onUnauthorized }: HttpConfig) {
     } catch (e) {
       const err = toApiError(e)
       if (err.code === 401) {
-        localStorage.removeItem(tokenKey)
+        localStorage.removeItem(loginFlagKey)
         onUnauthorized()
       }
       if (!opts.silent) ElMessage.error(err.message)

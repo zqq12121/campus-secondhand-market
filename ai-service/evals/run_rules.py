@@ -1,7 +1,7 @@
 """规则问答评测：经 /chat 接口端到端提问，按关键事实与出处判分。
 
 前置：ai-service 与 Java 后端在运行。
-用法：AI_EVAL_TOKEN=<用户 token> uv run python -m evals.run_rules [--base http://localhost:8090]
+用法：AI_EVAL_TOKEN=<会话 ID，即 Cookie CT_SESSION 的值> uv run python -m evals.run_rules [--base http://localhost:8090]
 判分：must / also 每组用 | 分隔的备选词至少命中一个；可回答的问题还要求带「来源」。
 """
 import argparse
@@ -21,7 +21,7 @@ def ask(base: str, token: str, question: str) -> tuple[str, list[str]]:
     tools: list[str] = []
     event = ""
     with httpx.stream("POST", f"{base}/api/v1/ai/chat", json={"message": question}, timeout=120,
-                      headers={"Authorization": f"Bearer {token}"}) as r:
+                      headers={"Cookie": f"CT_SESSION={token}"}) as r:
         r.raise_for_status()
         for line in r.iter_lines():
             if line.startswith("event: "):

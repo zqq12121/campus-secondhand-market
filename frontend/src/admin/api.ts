@@ -7,11 +7,12 @@ import type {
   ReportDetail, ReportHandleBody, ReportItem, Role, SensitiveWord, Trend,
 } from './types'
 
-export const ADMIN_TOKEN_KEY = 'ct_admin_token'
+/** 登录标记，值为 '1'；真正的凭证在 HttpOnly Cookie 里 */
+export const ADMIN_LOGIN_FLAG_KEY = 'ct_admin_logged_in'
 
 export const http = createHttp({
   baseURL: '/api/admin/v1',
-  tokenKey: ADMIN_TOKEN_KEY,
+  loginFlagKey: ADMIN_LOGIN_FLAG_KEY,
   onUnauthorized: () => {
     import('./router').then(({ default: router }) => {
       if (router.currentRoute.value.name !== 'login') router.replace({ name: 'login', query: { redirect: router.currentRoute.value.fullPath } })

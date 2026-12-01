@@ -2,7 +2,6 @@
 import asyncio
 import uuid
 
-from fakeredis import FakeAsyncRedis
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -10,17 +9,17 @@ from langgraph.store.memory import InMemoryStore
 from app.graph.builder import build_graph
 from app.main import AppState, app, release_lock, stream_chat
 from app.redis_lock import RedisLock
-from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, make_ctx, settings
+from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 
-H = {"Authorization": "Bearer good"}
+H = {"Cookie": "CT_SESSION=good"}
 
 
 def setup_app(script: list) -> ScriptedModel:
     s = settings()
     model = ScriptedModel(script=script)
     store = InMemoryStore()
-    app.state.ai = AppState(s, FakeAsyncRedis(), FakeJava(), FakeIndex(), build_graph(model, s, InMemorySaver(), store),
+    app.state.ai = AppState(s, logged_in_redis(), FakeJava(), FakeIndex(), build_graph(model, s, InMemorySaver(), store),
                             store)
     return model
 

@@ -5,7 +5,7 @@ export interface AdminMe {
   id: Id; username: string; realName: string; roles: string[]; permissions: string[]
   menus: { code: string; name: string; children: { code: string; name: string }[] }[]
 }
-export interface AdminLoginResult { token: string; expiresIn: number; admin: { id: Id; username: string; realName: string } }
+export interface AdminLoginResult { expiresIn: number; admin: { id: Id; username: string; realName: string } }
 
 export interface Overview {
   today: { newUsers: number; newGoods: number; newOrders: number; gmv: Money }

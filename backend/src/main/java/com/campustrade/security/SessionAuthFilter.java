@@ -1,9 +1,9 @@
 package com.campustrade.security;
 
 import com.campustrade.module.admin.system.mapper.AdminUserMapper;
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +12,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.WebUtils;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -20,37 +21,30 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 解析 Bearer token：/api/admin/** 用后台密钥，其余用用户端密钥。
- * token 无效时不报错，交给 Security 规则决定是否需要登录（支持"可选登录"接口）。
+ * 从 Cookie 取会话 ID 并到 Redis 查登录主体：/api/admin/** 读后台 Cookie，其余读用户端 Cookie。
+ * 会话无效时不报错，交给 Security 规则决定是否需要登录（支持"可选登录"接口）。
  */
 @Component
 @RequiredArgsConstructor
-public class JwtAuthFilter extends OncePerRequestFilter {
+public class SessionAuthFilter extends OncePerRequestFilter {
 
-    private final JwtService jwtService;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
     private final AdminUserMapper adminUserMapper;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String header = request.getHeader("Authorization");
-        if (header != null && header.startsWith("Bearer ")) {
-            TokenType type = request.getRequestURI().startsWith("/api/admin/") ? TokenType.ADMIN : TokenType.USER;
-            authenticate(header.substring(7).trim(), type);
+        TokenType type = request.getRequestURI().startsWith("/api/admin/") ? TokenType.ADMIN : TokenType.USER;
+        Cookie cookie = WebUtils.getCookie(request, SessionStore.cookieName(type));
+        if (cookie != null) {
+            authenticate(cookie.getValue(), type);
         }
         chain.doFilter(request, response);
     }
 
-    private void authenticate(String token, TokenType type) {
-        Claims claims = jwtService.parse(token, type);
-        if (claims == null || tokenStore.isBlacklisted(claims.getId())) {
-            return;
-        }
-        long id = Long.parseLong(claims.getSubject());
-        Number iatMs = claims.get(JwtService.CLAIM_IAT_MS, Number.class);
-        long iat = iatMs != null ? iatMs.longValue() : claims.getIssuedAt().getTime();
-        if (tokenStore.issuedBeforeInvalidation(type, id, iat)) {
+    private void authenticate(String sessionId, TokenType type) {
+        Long id = sessionStore.resolve(type, sessionId);
+        if (id == null) {
             return;
         }
         Set<String> permissions = new HashSet<>();
@@ -62,8 +56,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         } else {
             authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
         }
-        LoginUser user = new LoginUser(id, type, claims.getId(),
-                claims.getExpiration().toInstant().getEpochSecond(), permissions);
+        LoginUser user = new LoginUser(id, type, sessionId, permissions);
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken(user, null, authorities));
     }

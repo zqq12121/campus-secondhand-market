@@ -55,7 +55,7 @@ export interface LoginUser {
   creditLevel: CreditLevel
   status: number
 }
-export interface LoginResult { token: string; expiresIn: number; user: LoginUser }
+export interface LoginResult { expiresIn: number; user: LoginUser }
 export interface RegisterBody { email: string; code: string; password: string; nickname: string; campusId: Id }
 
 export interface MeProfile {
