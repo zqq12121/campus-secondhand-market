@@ -1,0 +1,20 @@
+# 2 核 2 GB 小内存服务器覆盖文件：叠加在 docker-compose.yml + docker-compose.prod.yml 之上使用，详见 docs/上线部署.md
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.small.yml --profile app up -d --build
+# 相比默认生产配置的取舍（约省 1.5 GB，整体常驻约 1.6~1.8 GB，需配合 2 GB swap）：
+#   - 不起 Elasticsearch：不要加 --profile es，搜索保持 SEARCH_ENGINE=mysql（MySQL ngram 全文索引）
+#   - AI 助手不加载重排序模型 bge-reranker-base（约 1.1 GB），检索结果直接按 RRF / 向量顺序
+#   - 后端 JVM 堆固定 384 MB（默认按机器内存 75% 计算，2 GB 机器上可涨到约 1.5 GB）
+#   - MySQL 关闭 performance_schema（约省 200 MB）
+services:
+  mysql:
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+08:00 --performance-schema=OFF
+
+  backend:
+    environment:
+      # 显式 -Xmx 后镜像里的 MaxRAMPercentage 不再生效
+      JAVA_TOOL_OPTIONS: -Xmx384m -XX:MaxMetaspaceSize=192m -Xss512k -XX:+UseSerialGC
+
+  ai:
+    environment:
+      # 留空 = 不重排；environment 优先于 .env，避免 .env 里的默认值把模型加载进来
+      RERANK_MODEL: ""
