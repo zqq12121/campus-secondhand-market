@@ -87,7 +87,10 @@ public class GoodsService {
     private final AppProperties props;
 
     // ------------------------------------------------------------------ 浏览
+    // 列表、搜索、推荐是读流量大头，能容忍几秒复制延迟，开读写分离时走从库（readOnly 事务）。
+    // 详情要累加浏览量、展示实时状态，「我的发布」要能马上看到刚发布的商品，这两类仍走主库。
 
+    @Transactional(readOnly = true)
     public PageResult<GoodsCard> search(SearchQuery q, Long viewerId) {
         QueryWrapper<Goods> w = new QueryWrapper<Goods>().eq("status", GoodsStatus.ON_SALE);
         String kw = q.getKeyword() == null ? null : q.getKeyword().trim();
@@ -158,10 +161,12 @@ public class GoodsService {
     }
 
     /** 猜你喜欢（P2） */
+    @Transactional(readOnly = true)
     public List<GoodsCard> recommend(Long viewerId, Integer size) {
         return cards(recommendService.recommend(viewerId, size == null ? 10 : size));
     }
 
+    @Transactional(readOnly = true)
     public PageResult<GoodsCard> onSaleOf(long sellerId, PageQuery pq) {
         Page<Goods> page = goodsMapper.selectPage(pq.toPage(), new LambdaQueryWrapper<Goods>()
                 .eq(Goods::getSellerId, sellerId).eq(Goods::getStatus, GoodsStatus.ON_SALE)

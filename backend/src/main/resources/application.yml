@@ -72,6 +72,11 @@ management:
       enabled: false
 
 app:
+  datasource:
+    # 读写分离：设置 MYSQL_REPLICA_HOST 后只读事务走从库，账号密码同主库；不设则只用主库（见 ReadWriteDataSourceConfig）
+    replica:
+      host: ${MYSQL_REPLICA_HOST:}
+      url: jdbc:mysql://${MYSQL_REPLICA_HOST:}:${MYSQL_REPLICA_PORT:3306}/${MYSQL_DB:campus_trade}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
   session:
     user-ttl-seconds: 604800
     admin-ttl-seconds: 43200

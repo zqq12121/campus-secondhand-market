@@ -2,6 +2,7 @@
 # docker compose up -d                 只起依赖，后端 / 前端在本机跑
 # docker compose --profile app up -d   连同后端 + 前端（Nginx）一起起，访问 http://localhost:${WEB_PORT:-8088}
 # docker compose --profile es up -d    额外起 Elasticsearch，后端设 SEARCH_ENGINE=es 后关键词搜索走 ES
+# docker compose --profile replica up -d  额外起 MySQL 从库（GTID 复制），后端设 MYSQL_REPLICA_HOST 后只读查询走从库
 name: campus-trade
 services:
   mysql:
@@ -13,18 +14,46 @@ services:
       # 首次初始化时由 03-ai-readonly.sh 创建 ai-service 只读账号
       AI_MYSQL_USER: ${AI_MYSQL_USER:-}
       AI_MYSQL_PASSWORD: ${AI_MYSQL_PASSWORD:-}
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+08:00
+      # 首次初始化时由 04-replication-user.sh 创建复制账号 repl（不起从库可不设）
+      MYSQL_REPL_PASSWORD: ${MYSQL_REPL_PASSWORD:-}
+    # binlog 默认开启；开 GTID 后从库按 GTID 自动定位复制
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+08:00 --server-id=1 --gtid-mode=ON --enforce-gtid-consistency=ON
     ports:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./sql/init_data.sql:/docker-entrypoint-initdb.d/02-init_data.sql:ro
       - ./docker/mysql/03-ai-readonly.sh:/docker-entrypoint-initdb.d/03-ai-readonly.sh:ro
+      - ./docker/mysql/04-replication-user.sh:/docker-entrypoint-initdb.d/04-replication-user.sh:ro
       - mysql-data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
       retries: 20
+
+  # 只读从库：首次启动时从主库导出全量数据，再按 GTID 持续复制；super_read_only，只有复制线程能写
+  mysql-replica:
+    profiles: ["replica"]
+    image: mysql:8.4
+    container_name: campus-trade-mysql-replica
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
+      MYSQL_REPL_PASSWORD: ${MYSQL_REPL_PASSWORD:-}
+      TZ: Asia/Shanghai
+    # relay log 名固定，避免容器重建后主机名变化导致找不到中继日志
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+08:00 --server-id=2 --gtid-mode=ON --enforce-gtid-consistency=ON --relay-log=relay-bin
+    ports:
+      - "${MYSQL_REPLICA_PORT:-3307}:3306"
+    volumes:
+      - ./docker/mysql/replica-init.sh:/docker-entrypoint-initdb.d/01-replica-init.sh:ro
+      - mysql-replica-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      retries: 20
+    depends_on:
+      mysql:
+        condition: service_healthy
 
   redis:
     image: redis:8.2-alpine
@@ -67,6 +96,9 @@ services:
     environment:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
+      # .env 里设了 MYSQL_REPLICA_HOST（需同时 --profile replica）才启用读写分离，容器内统一连 mysql-replica
+      MYSQL_REPLICA_HOST: ${MYSQL_REPLICA_HOST:+mysql-replica}
+      MYSQL_REPLICA_PORT: 3306
       REDIS_HOST: redis
       REDIS_PORT: 6379
       RABBITMQ_HOST: rabbitmq
@@ -123,6 +155,7 @@ services:
 
 volumes:
   mysql-data:
+  mysql-replica-data:
   uploads:
   redis-data:
   hf-cache:
