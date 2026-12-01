@@ -8,7 +8,7 @@ import com.campustrade.module.auth.AuthDtos.RegisterReq;
 import com.campustrade.module.auth.AuthDtos.ResetPasswordReq;
 import com.campustrade.module.auth.AuthDtos.SendCodeReq;
 import com.campustrade.security.CurrentUser;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
     private final CaptchaService captchaService;
 
     @GetMapping("/captcha")
@@ -51,7 +51,7 @@ public class AuthController {
 
     @PostMapping("/logout")
     public R<Void> logout() {
-        tokenStore.blacklist(CurrentUser.require());
+        sessionStore.logout(CurrentUser.require());
         return R.ok();
     }
 

@@ -47,17 +47,15 @@ jobs:
           path: ~/.cache/huggingface
           key: hf-bge-small-zh-v1.5-bge-reranker-base
 
-      - name: 准备 .env（JWT 密钥每次随机生成）
-        run: |
-          cp .env.example .env
-          sed -i "s/^JWT_USER_SECRET=.*/JWT_USER_SECRET=$(openssl rand -hex 32)/" .env
+      - name: 准备 .env
+        run: cp .env.example .env
 
       - name: 启动 MySQL / Redis，导入演示商品和评测用户
         run: |
           docker compose up -d --wait mysql redis
           mysql_exec() { docker exec -i campus-trade-mysql sh -c 'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" campus_trade'; }
           mysql_exec < sql/demo_goods.sql
-          # 评测用户（不能登录，token 在下一步直接签发），id 段与压测脚本错开
+          # 评测用户（不能登录，会话在后面直接写进 Redis），id 段与压测脚本错开
           echo "INSERT INTO \`user\` (id, school_id, campus_id, email, password_hash, nickname, credit_score)
                 SELECT 7100000, s.id, (SELECT id FROM campus WHERE school_id = s.id ORDER BY id LIMIT 1),
                        'eval@eval.test', '!eval-no-login', '评测用户', 80
@@ -74,16 +72,12 @@ jobs:
           curl -sf http://localhost:8088/api/v1/ai/ready
           sleep 30  # 等商品索引的第一次同步
 
-      - name: 签发评测用户 token
+      - name: 给评测用户写登录会话（键格式同 SessionStore，2 小时过期）
         run: |
-          secret=$(grep '^JWT_USER_SECRET=' .env | cut -d= -f2-)
-          token=$(uv run --no-project --with pyjwt python -c "
-          import sys, time, uuid, jwt
-          now = time.time()
-          print(jwt.encode({'sub': '7100000', 'jti': str(uuid.uuid4()), 'iat': int(now), 'iatMs': int(now * 1000),
-                            'exp': int(now) + 7200}, sys.argv[1], algorithm='HS256'))" "$secret")
-          echo "::add-mask::$token"
-          echo "AI_EVAL_TOKEN=$token" >> "$GITHUB_ENV"
+          sid=$(openssl rand -hex 32)
+          docker exec campus-trade-redis redis-cli SET "session:user:$sid" 7100000 EX 7200
+          echo "::add-mask::$sid"
+          echo "AI_EVAL_TOKEN=$sid" >> "$GITHUB_ENV"
 
       - name: 跑评测
         working-directory: ai-service

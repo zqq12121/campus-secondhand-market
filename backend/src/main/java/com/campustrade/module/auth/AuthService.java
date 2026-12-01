@@ -20,8 +20,7 @@ import com.campustrade.module.common.mapper.CampusMapper;
 import com.campustrade.module.common.mapper.SchoolMapper;
 import com.campustrade.module.user.entity.User;
 import com.campustrade.module.user.mapper.UserMapper;
-import com.campustrade.security.JwtService;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import com.campustrade.security.TokenType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -53,8 +52,7 @@ public class AuthService {
     private final RateLimiter rateLimiter;
     private final MailService mailService;
     private final PasswordEncoder passwordEncoder;
-    private final JwtService jwtService;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
     private final CaptchaService captchaService;
     private final AppProperties props;
 
@@ -148,7 +146,7 @@ public class AuthService {
         consumeCode("RESET_PASSWORD", email, code);
         userMapper.update(new LambdaUpdateWrapper<User>().eq(User::getId, user.getId())
                 .set(User::getPasswordHash, passwordEncoder.encode(newPassword)));
-        tokenStore.invalidateAll(TokenType.USER, user.getId());
+        sessionStore.invalidateAll(TokenType.USER, user.getId());
     }
 
     public static void checkPassword(String password) {
@@ -161,10 +159,10 @@ public class AuthService {
     }
 
     public LoginResp loginResp(User u) {
-        JwtService.Issued issued = jwtService.issue(u.getId(), TokenType.USER);
+        long expiresIn = sessionStore.login(TokenType.USER, u.getId());
         LoginUserVO vo = new LoginUserVO(u.getId(), u.getNickname(), u.getAvatarUrl(), u.getCampusId(),
                 u.getCreditScore(), CreditLevel.of(u.getCreditScore()).name(), u.getStatus());
-        return new LoginResp(issued.token(), issued.expiresIn(), vo);
+        return new LoginResp(expiresIn, vo);
     }
 
     private void consumeCode(String scene, String email, String code) {

@@ -5,9 +5,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.time.Duration;
 
 @ConfigurationProperties(prefix = "app")
-public record AppProperties(Jwt jwt, Mail mail, Upload upload, AdminInit adminInit, Rules rules, Pay pay) {
+public record AppProperties(Session session, Mail mail, Upload upload, AdminInit adminInit, Rules rules, Pay pay) {
 
-    public record Jwt(String userSecret, String adminSecret, long userTtlSeconds, long adminTtlSeconds) {
+    /** 会话有效期与 Cookie 的 Secure 标记（HTTPS 下必须为 true，HTTP 本地开发为 false） */
+    public record Session(long userTtlSeconds, long adminTtlSeconds, boolean cookieSecure) {
     }
 
     public record Mail(boolean enabled, String from) {

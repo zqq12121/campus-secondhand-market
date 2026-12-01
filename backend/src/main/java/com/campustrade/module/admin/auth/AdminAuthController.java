@@ -13,9 +13,8 @@ import com.campustrade.module.admin.system.mapper.AdminPermissionMapper;
 import com.campustrade.module.admin.system.mapper.AdminUserMapper;
 import com.campustrade.module.auth.AuthService;
 import com.campustrade.security.CurrentUser;
-import com.campustrade.security.JwtService;
 import com.campustrade.security.LoginUser;
-import com.campustrade.security.TokenStore;
+import com.campustrade.security.SessionStore;
 import com.campustrade.security.TokenType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -43,8 +42,7 @@ public class AdminAuthController {
     private final AdminUserMapper adminUserMapper;
     private final AdminPermissionMapper permissionMapper;
     private final PasswordEncoder passwordEncoder;
-    private final JwtService jwtService;
-    private final TokenStore tokenStore;
+    private final SessionStore sessionStore;
     private final StringRedisTemplate redis;
     private final AppProperties props;
 
@@ -57,7 +55,7 @@ public class AdminAuthController {
     public record AdminBrief(Long id, String username, String realName) {
     }
 
-    public record LoginResp(String token, long expiresIn, AdminBrief admin) {
+    public record LoginResp(long expiresIn, AdminBrief admin) {
     }
 
     public record MenuChild(String code, String name) {
@@ -96,14 +94,14 @@ public class AdminAuthController {
         redis.delete("admin:login:fail:" + username);
         adminUserMapper.update(new LambdaUpdateWrapper<AdminUser>().eq(AdminUser::getId, u.getId())
                 .set(AdminUser::getLastLoginAt, LocalDateTime.now()));
-        JwtService.Issued issued = jwtService.issue(u.getId(), TokenType.ADMIN);
-        return R.ok(new LoginResp(issued.token(), issued.expiresIn(),
+        long expiresIn = sessionStore.login(TokenType.ADMIN, u.getId());
+        return R.ok(new LoginResp(expiresIn,
                 new AdminBrief(u.getId(), u.getUsername(), u.getRealName())));
     }
 
     @PostMapping("/logout")
     public R<Void> logout() {
-        tokenStore.blacklist(CurrentUser.require());
+        sessionStore.logout(CurrentUser.require());
         return R.ok();
     }
 
@@ -130,7 +128,7 @@ public class AdminAuthController {
         AuthService.checkPassword(req.newPassword());
         adminUserMapper.update(new LambdaUpdateWrapper<AdminUser>().eq(AdminUser::getId, id)
                 .set(AdminUser::getPasswordHash, passwordEncoder.encode(req.newPassword())));
-        tokenStore.invalidateAll(TokenType.ADMIN, id);
+        sessionStore.invalidateAll(TokenType.ADMIN, id);
         return R.ok();
     }
 }

@@ -6,7 +6,7 @@
 评审模型默认与 DEEPSEEK_MODEL 相同，可以用 AI_EVAL_JUDGE_MODEL 换成别的（同一个 DeepSeek 接口）。
 用自己评自己有偏差：同一个模型倾向于认同自己的回答，条件允许时换更强的评审模型。
 
-前置：同 run_trajectory（真实的图）。用法：AI_EVAL_TOKEN=<用户 token> uv run python -m evals.judge
+前置：同 run_trajectory（真实的图）。用法：AI_EVAL_TOKEN=<会话 ID，即 Cookie CT_SESSION 的值> uv run python -m evals.judge
 """
 import asyncio
 import json

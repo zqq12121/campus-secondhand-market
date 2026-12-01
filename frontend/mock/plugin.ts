@@ -41,6 +41,20 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body))
 }
 
+function readCookie(header: string | undefined, name: string): string {
+  for (const part of (header ?? '').split(';')) {
+    const [k, ...v] = part.trim().split('=')
+    if (k === name) return decodeURIComponent(v.join('='))
+  }
+  return ''
+}
+
+/** 与后端 SessionStore 一致：HttpOnly + SameSite=Lax，后台 Cookie 只发给 /api/admin；空值表示清除 */
+function setSessionCookie(res: ServerResponse, name: string, value: string, admin: boolean) {
+  const maxAge = value ? 604800 : 0
+  res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(value)}; Path=${admin ? '/api/admin' : '/'}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`)
+}
+
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -125,10 +139,11 @@ export function mockPlugin(): Plugin {
           try { body = JSON.parse(raw.toString()) } catch { body = {} }
         }
 
-        // 鉴权：token 形如 mock-user.<id> / mock-admin.<id>
-        const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
-        const uid = isUser && token.startsWith('mock-user.') ? token.slice(10) : ''
-        const aid = isAdmin && token.startsWith('mock-admin.') ? token.slice(11) : ''
+        // 鉴权：与真实后端一样读 HttpOnly Cookie，值形如 mock-user.<id> / mock-admin.<id>
+        const cookieName = isUser ? 'CT_SESSION' : 'CT_ADMIN_SESSION'
+        const sid = readCookie(req.headers.cookie, cookieName)
+        const uid = isUser && sid.startsWith('mock-user.') ? sid.slice(10) : ''
+        const aid = isAdmin && sid.startsWith('mock-admin.') ? sid.slice(11) : ''
         if (r.auth === 'user' && !uid) return send(res, 401, { code: 401, message: '未登录或登录已过期', data: null })
         if (r.auth === 'admin' && !aid) return send(res, 401, { code: 401, message: '未登录或登录已过期', data: null })
         if (uid && userById(uid)?.status === 2) return send(res, 403, { code: 1009, message: '账号已封禁', data: null })
@@ -145,7 +160,16 @@ export function mockPlugin(): Plugin {
             res.setHeader('Content-Type', 'text/html; charset=utf-8')
             return res.end(data)
           }
-          send(res, 200, { code: 0, message: 'ok', data: data ?? null, traceId: Math.random().toString(16).slice(2, 12) })
+          // 登录 / 注册 / 改密码的处理函数返回 token，这里换成 Set-Cookie，响应体里不再带 token
+          let out = data
+          if (out && typeof out === 'object' && typeof (out as { token?: unknown }).token === 'string') {
+            const { token, ...rest } = out as { token: string }
+            setSessionCookie(res, cookieName, token, isAdmin)
+            out = rest
+          } else if (sub === '/auth/logout') {
+            setSessionCookie(res, cookieName, '', isAdmin)
+          }
+          send(res, 200, { code: 0, message: 'ok', data: out ?? null, traceId: Math.random().toString(16).slice(2, 12) })
         } catch (e) {
           if (e instanceof MockError) return send(res, e.http, { code: e.code, message: e.message, data: e.data })
           console.error('[mock]', e)

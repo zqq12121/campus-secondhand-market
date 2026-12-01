@@ -12,7 +12,7 @@
 浏览器（frontend/src/web/assistant/ 浮窗）
    │ POST /api/v1/ai/chat、/resume  ⇄  SSE 事件流
    ▼
-ai-service :8090 ───── 带用户 token ─────► Java 后端 :8080（登录校验、商品、订单、求购、图片）
+ai-service :8090 ──── 转发会话 Cookie ────► Java 后端 :8080（登录校验、商品、订单、求购、图片）
    │        └───── OpenAI 兼容协议 ──────► DeepSeek（备用模型可选）
    │
    ├── Redis：会话 checkpoint、长期偏好、向量索引、限流、会话锁、选主锁
@@ -22,7 +22,7 @@ ai-service :8090 ───── 带用户 token ─────► Java 后端 
 它的边界只有三条，读代码时随时可以拿来对照：
 
 1. **不改业务数据**。所有写操作（目前只有发求购）都调 Java 接口，权限由 Java 判断。直接连 MySQL 只为同步商品索引，用的是只读账号。
-2. **不维护用户体系**。每个请求拿前端的 token 调 Java 的 `/users/me`，拿到用户就算登录成功，token 黑名单、封号都在 Java 里处理。
+2. **不维护用户体系**。登录会话由 Java 写在 Redis（`session:user:{sid}` → 用户 ID），ai-service 只读这个键：读到就算登录成功。退出登录、改密码、封号时 Java 直接删键，这里下一次请求就是 401。
 3. **自己的状态全在 Redis**。进程本身是无状态的，可以起多个实例（第 7 节）。
 
 **为什么单独用 Python 写**：大模型生态（LangChain、LangGraph、sentence-transformers、PyTorch）以 Python 为主。语言和运行时都不同，这是值得拆成独立服务的理由。
@@ -94,7 +94,7 @@ deps.py + config.py                             装配和配置
 
 以「贝克兰德 100 元以内的台灯」为例，入口是 `main.py` 的 `chat`：
 
-1. **鉴权**：`current_user` 依赖取 `Authorization`，调 `java.get_me`。401 表示未登录或 token 失效；Java 熔断中返回 503。
+1. **鉴权**：`current_user` 依赖取 Cookie `CT_SESSION`，读 Redis 里的会话（`app/session.py`），读不到就 401，不调 Java。`/chat`、`/resume` 还要用户资料，`current_profile` 再带这个 Cookie 调 `java.get_me`；Java 熔断中返回 503。`/memory` 只需要用户 ID，完全不经过 Java。
 2. **校验图片**：`images` 里的地址必须以 `UPLOAD_PUBLIC_BASE_URL` 开头，否则返回 400，防止服务器被诱导去访问内网地址（SSRF）。
 3. **限流 + 建上下文**：`guarded_context` 调 `ratelimit.check_rate`，超限返回 429；再取分类和校区列表（缓存 10 分钟），组装 `RequestContext`。
 4. **会话锁**：`lock_conversation` 按 `用户id:会话id` 加 Redis 锁，拿不到返回 409「上一条消息还在处理」。锁覆盖整个 SSE 流，在流结束时释放。
@@ -239,6 +239,7 @@ START → load_memory → prepare → agent ⇄ tools
 | `ai:rules_index:current` | 当前规则版本的指针 | 同上 |
 | `ai:rl:m:<用户>:<分钟>`、`ai:rl:d:<用户>:<日>` | 限流计数 | `check_rate` |
 | `ai:conv_lock:<用户>:<会话>` | 会话锁 | `lock_conversation` |
+| `session:user:<会话 ID>` | 登录会话 → 用户 ID（ai-service 在 `current_user` 只读） | Java `SessionStore` |
 | `ai:leader:goods_sync`、`ai:leader:rules_sync` | 选主锁 | `run_as_leader` |
 
 更换 embedding 模型后，要先删掉 `ai_goods` 索引和 `ai:goods_index:watermark`，否则新旧向量的维度对不上。规则索引不用手动处理，hash 变了会自动重建。

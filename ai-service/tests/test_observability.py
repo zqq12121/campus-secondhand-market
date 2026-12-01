@@ -16,10 +16,10 @@ from app.guard import LEAK_REPLACEMENT, check_output
 from app.main import AppState, app
 from app.metrics import observe_trace
 from app.observability import TraceCollector
-from tests.fakes import FakeIndex, FakeJava, InMemoryRulesIndex, ScriptedModel, call, make_ctx, settings
+from tests.fakes import FakeIndex, FakeJava, InMemoryRulesIndex, ScriptedModel, call, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 
-H = {"Authorization": "Bearer good"}
+H = {"Cookie": "CT_SESSION=good"}
 
 
 def metric(name: str, **labels: str) -> float:
@@ -31,7 +31,7 @@ def setup(script: list, cached_tokens: int = 0, rules_index: Any = None, redis: 
     s = settings(**overrides)
     model = ScriptedModel(script=script, cached_tokens=cached_tokens)
     store = InMemoryStore()
-    app.state.ai = AppState(s, redis or FakeAsyncRedis(), FakeJava(), FakeIndex(),
+    app.state.ai = AppState(s, redis or logged_in_redis(), FakeJava(), FakeIndex(),
                             build_graph(model, s, InMemorySaver(), store), store, rules_index)
     return model
 

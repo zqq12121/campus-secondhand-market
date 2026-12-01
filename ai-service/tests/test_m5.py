@@ -18,7 +18,7 @@ from app.rag.rules_index import RulesIndex
 from tests.fakes import FakeIndex, FakeJava, FakeReranker, call, goods, make_ctx
 from tests.test_api import client, parse_sse, setup_app
 
-H = {"Authorization": "Bearer good"}
+H = {"Cookie": "CT_SESSION=good"}
 
 
 # ---------- 安全防护：规则 ----------

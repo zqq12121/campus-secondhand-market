@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from langchain_core.callbacks import BaseCallbackHandler
@@ -38,6 +38,7 @@ from app.rag.goods_index import GoodsIndex
 from app.rag.rules_index import RulesIndex
 from app.ratelimit import check_rate
 from app.redis_lock import RedisLock, run_as_leader
+from app.session import USER_COOKIE, resolve_user_id
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("ai-service")
@@ -148,14 +149,24 @@ def get_app_state(request: Request) -> AppState:
     return request.app.state.ai
 
 
-async def current_user(authorization: str | None = Header(default=None),
-                       st: AppState = Depends(get_app_state)) -> tuple[str, dict[str, Any]]:
-    """登录校验交给 Java（含 token 黑名单、封禁）。"""
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "未登录")
-    token = authorization.removeprefix("Bearer ").strip()
+async def current_user(request: Request, st: AppState = Depends(get_app_state)) -> tuple[str, str]:
+    """登录校验直接读 Redis 里 Java 写的会话，不再调 Java；返回 (会话 ID, 用户 ID)。
+
+    退出登录、改密码、封禁时 Java 会删掉会话，这里读不到就是 401。
+    """
+    sid = request.cookies.get(USER_COOKIE)
+    user_id = await resolve_user_id(st.redis, sid)
+    if sid is None or user_id is None:
+        raise HTTPException(401, "未登录或登录已失效")
+    return sid, user_id
+
+
+async def current_profile(user: tuple[str, str] = Depends(current_user),
+                          st: AppState = Depends(get_app_state)) -> tuple[str, dict[str, Any]]:
+    """对话还需要昵称、校区等资料，经 Java /users/me 取（调用时转发用户的会话 Cookie）。"""
+    sid, _ = user
     try:
-        return token, await st.java.get_me(token)
+        return sid, await st.java.get_me(sid)
     except JavaAuthError:
         raise HTTPException(401, "登录已失效")
     except JavaApiError as e:
@@ -342,7 +353,7 @@ def sse_response(gen: AsyncIterator[str]) -> StreamingResponse:
 
 
 @app.post("/api/v1/ai/chat")
-async def chat(body: ChatRequest, user: tuple[str, dict[str, Any]] = Depends(current_user),
+async def chat(body: ChatRequest, user: tuple[str, dict[str, Any]] = Depends(current_profile),
                st: AppState = Depends(get_app_state)) -> StreamingResponse:
     token, me = user
     prefix = st.settings.upload_public_base_url.rstrip("/") + "/"
@@ -369,7 +380,7 @@ async def chat(body: ChatRequest, user: tuple[str, dict[str, Any]] = Depends(cur
 
 @app.post("/api/v1/ai/chat/{conversation_id}/resume")
 async def resume(body: ResumeRequest, conversation_id: str = PathParam(pattern=CONV_ID_PATTERN),
-                 user: tuple[str, dict[str, Any]] = Depends(current_user),
+                 user: tuple[str, dict[str, Any]] = Depends(current_profile),
                  st: AppState = Depends(get_app_state)) -> StreamingResponse:
     """确认卡片的回调：用户确认 / 修改后确认 / 取消一个写操作。"""
     token, me = user
@@ -387,10 +398,10 @@ async def resume(body: ResumeRequest, conversation_id: str = PathParam(pattern=C
 
 
 @app.get("/api/v1/ai/memory")
-async def list_memory(user: tuple[str, dict[str, Any]] = Depends(current_user),
+async def list_memory(user: tuple[str, str] = Depends(current_user),
                       st: AppState = Depends(get_app_state)) -> dict[str, Any]:
     """「我的偏好」：查看长期记忆。"""
-    items = await st.store.asearch(namespace(user[1]["id"]), limit=len(SLOTS))
+    items = await st.store.asearch(namespace(user[1]), limit=len(SLOTS))
     data = [{"key": i.key, "label": SLOTS[i.key], "value": i.value["value"],
              "updatedAt": i.updated_at.astimezone().strftime("%Y-%m-%d %H:%M:%S")}
             for i in items if i.key in SLOTS]
@@ -398,19 +409,19 @@ async def list_memory(user: tuple[str, dict[str, Any]] = Depends(current_user),
 
 
 @app.delete("/api/v1/ai/memory/{key}")
-async def delete_memory(key: str, user: tuple[str, dict[str, Any]] = Depends(current_user),
+async def delete_memory(key: str, user: tuple[str, str] = Depends(current_user),
                         st: AppState = Depends(get_app_state)) -> dict[str, Any]:
     if key not in SLOTS:
         raise HTTPException(404, "偏好不存在")
-    await st.store.adelete(namespace(user[1]["id"]), key)
+    await st.store.adelete(namespace(user[1]), key)
     return {"code": 0, "message": "ok", "data": None}
 
 
 @app.delete("/api/v1/ai/memory")
-async def clear_memory(user: tuple[str, dict[str, Any]] = Depends(current_user),
+async def clear_memory(user: tuple[str, str] = Depends(current_user),
                        st: AppState = Depends(get_app_state)) -> dict[str, Any]:
     for key in SLOTS:
-        await st.store.adelete(namespace(user[1]["id"]), key)
+        await st.store.adelete(namespace(user[1]), key)
     return {"code": 0, "message": "ok", "data": None}
 
 

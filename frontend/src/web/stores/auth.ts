@@ -1,25 +1,24 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { authApi, userApi } from '../api'
-import { USER_TOKEN_KEY } from '../http'
+import { USER_LOGIN_FLAG_KEY } from '../http'
 import type { LoginResult, MeProfile } from '@/shared/types'
 
-/** 登录态：token 存 localStorage，资料按需拉取 /users/me */
+/** 登录态：凭证是后端写的 HttpOnly Cookie，前端只在 localStorage 记一个"已登录"标记，资料按需拉取 /users/me */
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string | null>(localStorage.getItem(USER_TOKEN_KEY))
+  const loggedIn = ref(localStorage.getItem(USER_LOGIN_FLAG_KEY) === '1')
   const me = ref<MeProfile | null>(null)
-  const loggedIn = computed(() => !!token.value)
 
-  function applyLogin(res: LoginResult) {
-    token.value = res.token
-    localStorage.setItem(USER_TOKEN_KEY, res.token)
+  function applyLogin(_res: LoginResult) {
+    loggedIn.value = true
+    localStorage.setItem(USER_LOGIN_FLAG_KEY, '1')
     me.value = null
   }
 
   /** 同一时刻只发一个 /users/me：App 和页面同时调用时共用同一个请求 */
   let pending: Promise<MeProfile | null> | null = null
   function fetchMe(): Promise<MeProfile | null> {
-    if (!token.value) return Promise.resolve(null)
+    if (!loggedIn.value) return Promise.resolve(null)
     pending ??= userApi.me({ silent: true })
       .then((r) => (me.value = r))
       .catch(() => { clear(); return null })
@@ -32,10 +31,10 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clear() {
-    token.value = null
+    loggedIn.value = false
     me.value = null
-    localStorage.removeItem(USER_TOKEN_KEY)
+    localStorage.removeItem(USER_LOGIN_FLAG_KEY)
   }
 
-  return { token, me, loggedIn, applyLogin, fetchMe, logout, clear }
+  return { me, loggedIn, applyLogin, fetchMe, logout, clear }
 })

@@ -1,10 +1,11 @@
 import { createHttp } from '@/shared/request'
 
-export const USER_TOKEN_KEY = 'ct_user_token'
+/** 登录标记，值为 '1'；真正的凭证在 HttpOnly Cookie 里 */
+export const USER_LOGIN_FLAG_KEY = 'ct_user_logged_in'
 
 export const http = createHttp({
   baseURL: '/api/v1',
-  tokenKey: USER_TOKEN_KEY,
+  loginFlagKey: USER_LOGIN_FLAG_KEY,
   onUnauthorized: () => {
     // 动态引入避免循环依赖
     import('./router').then(({ default: router }) => {

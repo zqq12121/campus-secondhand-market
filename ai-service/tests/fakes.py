@@ -9,6 +9,8 @@ from langchain_core.callbacks import AsyncCallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+import fakeredis
+from fakeredis import FakeAsyncRedis
 from redisvl.query import TextQuery
 
 from app.config import Settings
@@ -86,6 +88,17 @@ class ScriptedModel(BaseChatModel):
         if run_manager and msg.content:
             await run_manager.on_llm_new_token(msg.content, chunk=ChatGenerationChunk(message=chunk))
         yield ChatGenerationChunk(message=chunk)
+
+
+# 测试里的登录 Cookie：请求带上它，Redis 里有对应会话（用户 7）
+H = {"Cookie": "CT_SESSION=good"}
+
+
+def logged_in_redis(cls: type[FakeAsyncRedis] = FakeAsyncRedis, sid: str = "good", user_id: str = "7") -> FakeAsyncRedis:
+    """预置了一个登录会话的内存 Redis，键格式同 Java 的 SessionStore。"""
+    server = fakeredis.FakeServer()
+    fakeredis.FakeRedis(server=server).set(f"session:user:{sid}", user_id)
+    return cls(server=server)
 
 
 class FakeRedis:

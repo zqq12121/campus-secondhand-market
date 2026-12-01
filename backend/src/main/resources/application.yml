@@ -72,11 +72,11 @@ management:
       enabled: false
 
 app:
-  jwt:
-    user-secret: ${JWT_USER_SECRET}
-    admin-secret: ${JWT_ADMIN_SECRET}
+  session:
     user-ttl-seconds: 604800
     admin-ttl-seconds: 43200
+    # 只经 HTTPS 发送登录 Cookie；本地 http://localhost 开发必须为 false，生产（application-prod.yml）默认 true
+    cookie-secure: ${SESSION_COOKIE_SECURE:false}
   mail:
     # false 时验证码只打印到日志，便于本地演示
     enabled: ${MAIL_ENABLED:false}

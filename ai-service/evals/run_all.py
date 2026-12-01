@@ -1,7 +1,7 @@
 """汇总评测：依次跑各项评测，输出一张总表，并把结果写进 evals/results/<日期>.json，方便前后对比。
 
 前置：Java 后端、Redis（已有索引）、ai-service（rules_keyword 走 HTTP）在运行，配置了 DEEPSEEK_API_KEY。
-用法：AI_EVAL_TOKEN=<用户 token> uv run python -m evals.run_all [--base http://localhost:8090] [--skip goods_retrieval]
+用法：AI_EVAL_TOKEN=<会话 ID，即 Cookie CT_SESSION 的值> uv run python -m evals.run_all [--base http://localhost:8090] [--skip goods_retrieval]
 某一项失败不影响其他项，失败原因记在结果文件里。
 """
 import argparse

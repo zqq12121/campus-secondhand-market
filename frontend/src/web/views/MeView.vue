@@ -10,7 +10,6 @@ import { CREDIT_APPEAL_STATUS, CREDIT_LEVEL, CREDIT_TONE, GOODS_STATUS, GOODS_ST
 import { priceText, shortTime } from '@/shared/format'
 import type { BalanceLog, BlockedUser, CreditLog, FavoriteItem, FollowedUser, MyGoodsItem, WantItem } from '@/shared/types'
 import GoodsCard from '../components/GoodsCard.vue'
-import { USER_TOKEN_KEY } from '../http'
 import { commonApi, goodsApi, userApi, wantApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useMetaStore } from '../stores/meta'
@@ -136,9 +135,8 @@ async function saveProfile() {
 
 async function savePwd() {
   if (!/^(?=.*[A-Za-z])(?=.*\d).{8,20}$/.test(pwd.new)) return ElMessage.warning('新密码需 8–20 位，且同时包含字母和数字')
-  const r = await userApi.changePassword(pwd.old, pwd.new)
-  localStorage.setItem(USER_TOKEN_KEY, r.token)
-  auth.token = r.token
+  // 后端会让所有旧会话失效，并给当前浏览器写一个新的登录 Cookie
+  await userApi.changePassword(pwd.old, pwd.new)
   pwdOpen.value = false
   Object.assign(pwd, { old: '', new: '' })
   ElMessage.success('密码已修改，其他设备需要重新登录')

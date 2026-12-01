@@ -6,7 +6,6 @@ from typing import Any
 import httpx
 import openai
 import pytest
-from fakeredis import FakeAsyncRedis
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -14,10 +13,10 @@ from langgraph.store.memory import InMemoryStore
 from app.graph.builder import build_graph
 from app.java_client import CircuitBreaker, JavaApiError, JavaAuthError, JavaClient
 from app.main import AppState, app, build_fallback_llm, build_llm
-from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, goods, make_ctx, settings
+from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, goods, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 
-H = {"Authorization": "Bearer good"}
+H = {"Cookie": "CT_SESSION=good"}
 
 
 def timeout(_: list[BaseMessage]) -> AIMessage:
@@ -80,7 +79,7 @@ async def test_chat_trace_marks_fallback_calls(caplog: pytest.LogCaptureFixture)
     store = InMemoryStore()
     graph = build_graph(ScriptedModel(script=[timeout]), s, InMemorySaver(), store,
                         ScriptedModel(script=[AIMessage("备用")]))
-    app.state.ai = AppState(s, FakeAsyncRedis(), FakeJava(), FakeIndex(), graph, store)
+    app.state.ai = AppState(s, logged_in_redis(), FakeJava(), FakeIndex(), graph, store)
     with caplog.at_level(logging.INFO, logger="ai-service"):
         async with client() as c:
             events = parse_sse((await c.post("/api/v1/ai/chat", json={"message": "hi"}, headers=H)).text)
@@ -237,7 +236,7 @@ async def test_breaker_open_on_login_returns_503() -> None:
 
     s = settings()
     store = InMemoryStore()
-    app.state.ai = AppState(s, FakeAsyncRedis(), DownJava(), FakeIndex(),
+    app.state.ai = AppState(s, logged_in_redis(), DownJava(), FakeIndex(),
                             build_graph(ScriptedModel(script=[]), s, InMemorySaver(), store), store)
     async with client() as c:
         r = await c.post("/api/v1/ai/chat", json={"message": "hi"}, headers=H)

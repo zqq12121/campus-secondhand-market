@@ -13,6 +13,10 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
+app:
+  session:
+    cookie-secure: ${SESSION_COOKIE_SECURE:true}
+
 # 生产不暴露接口文档
 springdoc:
   api-docs:
