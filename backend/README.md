@@ -83,6 +83,33 @@ docker exec -i campus-trade-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" c
 | `mysql`（默认） | MySQL ngram 全文索引 |
 | `es` | Elasticsearch + smartcn 中文分词。先 `docker compose --profile es up -d` 起 ES（首次会构建镜像），索引不存在时后端自动建索引并全量同步，之后每 30 秒增量同步；ES 出错时自动退回 MySQL |
 
+### 读写分离（可选）
+
+MySQL 一主一从，GTID 复制。不设 `MYSQL_REPLICA_HOST` 时不启用，仍是单库。
+
+1. `.env` 里设置 `MYSQL_REPL_PASSWORD`（复制账号 `repl` 的密码）、`MYSQL_REPLICA_HOST=localhost`、`MYSQL_REPLICA_PORT=3307`。
+2. 起从库：
+
+   ```bash
+   set -a && source .env && set +a && docker compose --profile replica up -d
+   ```
+
+   从库首次启动时用 mysqldump 从主库导出全量数据导入，再按 GTID 自动定位开始复制，并开启 `super_read_only`。
+   主库的复制账号由 `docker/mysql/04-replication-user.sh` 在主库**首次初始化**时创建；主库是之前已经初始化过的，手动建一次：
+
+   ```bash
+   docker exec -i campus-trade-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' <<SQL
+   CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED BY '<MYSQL_REPL_PASSWORD 的值>';
+   GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';
+   SQL
+   ```
+
+3. 检查复制：`docker exec campus-trade-mysql-replica sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW REPLICA STATUS\G"'`，`Replica_IO_Running` 和 `Replica_SQL_Running` 都应为 `Yes`。
+
+路由规则（`config/ReadWriteDataSourceConfig`）：`@Transactional(readOnly = true)` 的方法走从库，写事务和不在事务里的查询走主库；只读方法被写事务调用时仍走主库。目前只有商品列表 / 搜索、猜你喜欢、某人的在售商品走从库。从库有复制延迟，库存、订单、支付、商品详情、「我的发布」等写完马上要读的接口都留在主库，新增只读查询时按这个原则判断能否加 `readOnly`。
+
+注意：从库不可用时走从库的查询会直接报错，不会自动退回主库；2 核 2 GB 覆盖配置（`docker-compose.small.yml`）内存不够，不要起从库。
+
 ### Docker 部署（后端 + 前端）
 
 ```bash
