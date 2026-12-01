@@ -152,7 +152,7 @@ com.campustrade
 ├── common        统一响应、错误码、分页、状态常量、全局异常
 ├── config        配置属性、Jackson、MyBatis-Plus、Security、WebSocket、静态资源
 ├── security      Redis 会话（SessionStore）、Cookie 过滤器、STOMP 鉴权
-├── infra         限流、邮件、敏感词 DFA、本地文件存储、在线状态、实时推送、mq（延时队列）
+├── infra         限流、邮件、敏感词 DFA、本地文件存储、在线状态、实时推送、mq（延时队列、商品事件）
 └── module        按业务分包：auth、user、common、goods、want、chat、order、pay、aftersale、review、report、notification、admin
     ├── <模块>/entity、<模块>/mapper   该模块拥有的表（与 sql/schema.sql 对应）
     ├── <模块>/*Job                    该模块的定时任务
@@ -168,6 +168,7 @@ com.campustrade
 - **库存**：先用 Lua 脚本在 Redis 原子预扣（`goods:stock:{id}`，缓存不存在时从库里加载在售商品的库存），库存不足直接返回，不打数据库；再用一条条件更新扣数据库库存（`WHERE status = 在售 AND stock >= 购买数量`），库存归 0 时商品进入「交易中」。不用「读版本号 + 重试」：高并发下版本冲突会耗尽重试次数，导致明明有货却下单失败（少卖）。下单事务回滚时归还预扣；订单取消/退款回补库存、卖家编辑商品后删除缓存，下次下单重新加载。数据库条件更新是最终依据，Redis 只做前置过滤，缓存偏差不会导致超卖。
 - **订单状态机**：`OrderStateMachine` 校验「状态 + 动作 + 操作人」，更新时带状态和版本号条件，并写 `order_log`。
 - **超时处理**：RabbitMQ「TTL 队列 + 死信」实现延时消息（每种超时一个队列，队列名带 TTL 并作为路由键，改时长后旧队列不会再收到消息）。消费时重新校验状态和截止时间，过时或重复的消息直接忽略；投递失败或 MQ 不可用时，由每分钟一次的定时扫描兜底。
+- **商品上架事件**：自动审核或管理员审核通过后，事务提交后向 `ct.goods`（topic）发 `goods.on-sale`（只带商品 id）。求购匹配（`WantMatchListener`）和关注上新通知（`FollowNotifyListener`）各自绑一个队列，互不影响；上架方不依赖这两个模块，新增「上架后要做的事」只需再绑一个队列。消费时按 id 取最新状态，已不在售的跳过；抛异常在本线程重试 3 次（1s、2s），仍失败进死信队列 `ct.goods.dead`，排查后可在管理台把消息重新发回 `ct.goods`。消息可能重投，去重按「求购帖 / 粉丝 + 商品」记在 Redis，发送失败会撤掉该条去重键，重试只补发没收到的人。MQ 不可用时只记错误日志，上架不受影响，但这次的提醒会丢（未做本地消息表）。
 - **状态流转**：`OrderFlow` 统一完成状态机校验、乐观锁更新、写 `order_log`、通知对方、在双方会话插入系统消息、投递延时消息。
 - **支付幂等**：入账以 `out_trade_no` 加状态条件更新，重复通知只处理一次；订单已关闭后才到账的，自动原路退款。放款靠 `balance_log (order_id, type)` 唯一键，保证同一订单只放款一次。
 - **退款**：渠道退款在事务外调用，`out_refund_no` 保证幂等；调用失败时售后保持「已同意 / 裁决退款」，由定时任务重试。

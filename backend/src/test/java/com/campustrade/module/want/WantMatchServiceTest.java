@@ -20,11 +20,13 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +38,7 @@ class WantMatchServiceTest {
     private WantPostMapper wantMapper;
     private UserBlockMapper blockMapper;
     private NotificationService notificationService;
+    private StringRedisTemplate redis;
     private ValueOperations<String, String> ops;
     private WantMatchService service;
 
@@ -50,7 +53,7 @@ class WantMatchServiceTest {
         wantMapper = mock(WantPostMapper.class);
         blockMapper = mock(UserBlockMapper.class);
         notificationService = mock(NotificationService.class);
-        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        redis = mock(StringRedisTemplate.class);
         ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
         service = new WantMatchService(wantMapper, blockMapper, notificationService, redis);
@@ -98,5 +101,18 @@ class WantMatchServiceTest {
                 contains("¥260.00"), eq(RefType.GOODS), eq(5001L));
         verify(notificationService, never()).send(eq(11L), any(Integer.class), anyString(), anyString(), any(), anyLong());
         verify(notificationService, never()).send(eq(12L), any(Integer.class), anyString(), anyString(), any(), anyLong());
+    }
+
+    /** 发送失败时撤掉去重键并抛出，让 MQ 重试时能补发，而不是被去重键挡住 */
+    @Test
+    void sendFailureReleasesDedupKeyForRetry() {
+        when(wantMapper.selectList(any())).thenReturn(List.of(want(701, 10)));
+        when(blockMapper.selectList(any())).thenReturn(List.of());
+        when(ops.setIfAbsent(eq("want:match:701:5001"), eq("1"), any(Duration.class))).thenReturn(true);
+        doThrow(new IllegalStateException("db down")).when(notificationService)
+                .send(eq(10L), any(Integer.class), anyString(), anyString(), any(), anyLong());
+
+        assertThatThrownBy(() -> service.match(goods())).isInstanceOf(IllegalStateException.class);
+        verify(redis).delete("want:match:701:5001");
     }
 }

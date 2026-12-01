@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campustrade.common.Consts.NotifyType;
 import com.campustrade.common.Consts.RefType;
 import com.campustrade.common.Consts.WantStatus;
-import com.campustrade.common.TxUtil;
 import com.campustrade.module.goods.entity.Goods;
 import com.campustrade.module.notification.NotificationService;
 import com.campustrade.module.user.entity.UserBlock;
@@ -20,7 +19,6 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
@@ -41,15 +39,10 @@ public class WantMatchService {
     private final NotificationService notificationService;
     private final StringRedisTemplate redis;
 
-    /** 商品进入在售后调用：事务提交后异步执行，失败只记日志 */
-    public void onGoodsOnSale(Goods g) {
-        TxUtil.afterCommit(() -> CompletableFuture.runAsync(() -> match(g)).exceptionally(e -> {
-            log.error("求购匹配失败 goodsId={}", g.getId(), e);
-            return null;
-        }));
-    }
-
-    /** 返回本次通知的人数 */
+    /**
+     * 由 WantMatchListener 消费商品上架事件时调用；返回本次通知的人数。
+     * 消息可能重投：已通知过的跳过；某条发送失败时撤掉它的去重键再抛出，重试时补发。
+     */
     int match(Goods g) {
         List<WantPost> wants = wantMapper.selectList(new LambdaQueryWrapper<WantPost>()
                 .eq(WantPost::getStatus, WantStatus.ACTIVE)
@@ -74,13 +67,19 @@ public class WantMatchService {
             if (blockers.contains(w.getUserId())) {
                 continue;
             }
-            Boolean first = redis.opsForValue().setIfAbsent("want:match:" + w.getId() + ":" + g.getId(), "1", DEDUP_TTL);
+            String key = "want:match:" + w.getId() + ":" + g.getId();
+            Boolean first = redis.opsForValue().setIfAbsent(key, "1", DEDUP_TTL);
             if (!Boolean.TRUE.equals(first)) {
                 continue;
             }
-            notificationService.send(w.getUserId(), NotifyType.WANT_MATCH, "有商品匹配你的求购",
-                    "「" + g.getTitle() + "」¥" + g.getPrice().toPlainString() + " 符合你的求购「" + w.getTitle() + "」",
-                    RefType.GOODS, g.getId());
+            try {
+                notificationService.send(w.getUserId(), NotifyType.WANT_MATCH, "有商品匹配你的求购",
+                        "「" + g.getTitle() + "」¥" + g.getPrice().toPlainString() + " 符合你的求购「" + w.getTitle() + "」",
+                        RefType.GOODS, g.getId());
+            } catch (RuntimeException e) {
+                redis.delete(key);
+                throw e;
+            }
             sent++;
         }
         log.info("求购匹配 goodsId={} 通知 {} 人", g.getId(), sent);

@@ -19,6 +19,13 @@ spring:
       simple:
         # 消费失败不重回队列（超时处理有定时扫描兜底），避免毒消息死循环
         default-requeue-rejected: false
+        # 消费抛异常时在本线程重试，共 3 次（间隔 1s、2s）；仍失败则拒收，配了死信的队列（商品事件）转入死信。
+        # TimeoutListener 自己捕获异常，不受影响
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
   data:
     redis:
       host: ${REDIS_HOST:localhost}
