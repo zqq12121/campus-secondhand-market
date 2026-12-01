@@ -13,6 +13,7 @@ import com.campustrade.common.Consts.ReportTarget;
 import com.campustrade.common.ErrorCode;
 import com.campustrade.common.PageQuery;
 import com.campustrade.common.PageResult;
+import com.campustrade.infra.mq.GoodsEventPublisher;
 import com.campustrade.module.admin.system.entity.AdminUser;
 import com.campustrade.module.admin.system.mapper.AdminUserMapper;
 import com.campustrade.module.common.CommonService;
@@ -27,10 +28,8 @@ import com.campustrade.module.order.OrderFlow;
 import com.campustrade.module.order.mapper.TradeOrderMapper;
 import com.campustrade.module.report.entity.Report;
 import com.campustrade.module.report.mapper.ReportMapper;
-import com.campustrade.module.user.FollowService;
 import com.campustrade.module.user.UserService;
 import com.campustrade.module.user.entity.User;
-import com.campustrade.module.want.WantMatchService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
@@ -64,8 +63,7 @@ public class AdminGoodsService {
     private final UserService userService;
     private final CommonService commonService;
     private final NotificationService notificationService;
-    private final WantMatchService wantMatchService;
-    private final FollowService followService;
+    private final GoodsEventPublisher goodsEventPublisher;
 
     @Data
     @EqualsAndHashCode(callSuper = true)
@@ -129,8 +127,7 @@ public class AdminGoodsService {
         auditService.record(goodsId, AUDITOR_ADMIN, adminId, AuditResult.PASS, null, null);
         notificationService.send(g.getSellerId(), NotifyType.AUDIT, "商品审核通过",
                 "「" + g.getTitle() + "」已通过审核并上架", RefType.GOODS, goodsId);
-        wantMatchService.onGoodsOnSale(g);
-        followService.onGoodsOnSale(g);
+        goodsEventPublisher.onSale(goodsId);
     }
 
     @Transactional

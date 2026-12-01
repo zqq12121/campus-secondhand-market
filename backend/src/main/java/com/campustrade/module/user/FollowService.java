@@ -9,14 +9,12 @@ import com.campustrade.common.CreditLevel;
 import com.campustrade.common.ErrorCode;
 import com.campustrade.common.PageQuery;
 import com.campustrade.common.PageResult;
-import com.campustrade.common.TxUtil;
 import com.campustrade.module.goods.entity.Goods;
 import com.campustrade.module.notification.NotificationService;
 import com.campustrade.module.user.entity.User;
 import com.campustrade.module.user.entity.UserFollow;
 import com.campustrade.module.user.mapper.UserFollowMapper;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -25,10 +23,8 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
 /** 关注卖家（P2）：关注 / 取关 / 我的关注，卖家商品上架时异步通知粉丝 */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FollowService {
@@ -76,30 +72,36 @@ public class FollowService {
         });
     }
 
-    /** 商品进入在售后调用：事务提交后异步通知粉丝，失败只记日志 */
-    public void onGoodsOnSale(Goods g) {
-        TxUtil.afterCommit(() -> CompletableFuture.runAsync(() -> notifyFollowers(g)).exceptionally(e -> {
-            log.error("关注上新通知失败 goodsId={}", g.getId(), e);
-            return null;
-        }));
-    }
-
-    /** 同一商品只通知一次（下架再上架、编辑重审不重复打扰）；返回通知人数 */
+    /**
+     * 由 FollowNotifyListener 消费商品上架事件时调用；返回本次通知人数。
+     * 同一商品对同一粉丝只通知一次（下架再上架、编辑重审、消息重投都不重复打扰）。
+     * 去重按粉丝记：某个粉丝发送失败时撤掉他的去重键再抛出，重试时只补发没收到的人。
+     */
     int notifyFollowers(Goods g) {
-        Boolean first = redis.opsForValue().setIfAbsent("follow:notify:" + g.getId(), "1", DEDUP_TTL);
-        if (!Boolean.TRUE.equals(first)) {
-            return 0;
-        }
         List<Long> fans = followMapper.selectList(new LambdaQueryWrapper<UserFollow>()
                         .eq(UserFollow::getFolloweeId, g.getSellerId()).orderByDesc(UserFollow::getId)
                         .last("LIMIT " + MAX_NOTIFY))
                 .stream().map(UserFollow::getUserId).toList();
-        String seller = userService.require(g.getSellerId()).getNickname();
-        for (Long fan : fans) {
-            notificationService.send(fan, NotifyType.FOLLOW, "关注的卖家上新了",
-                    "你关注的「" + seller + "」发布了新商品：" + g.getTitle() + "，¥" + g.getPrice().toPlainString(),
-                    RefType.GOODS, g.getId());
+        if (fans.isEmpty()) {
+            return 0;
         }
-        return fans.size();
+        String seller = userService.require(g.getSellerId()).getNickname();
+        int sent = 0;
+        for (Long fan : fans) {
+            String key = "follow:notify:" + g.getId() + ":" + fan;
+            if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key, "1", DEDUP_TTL))) {
+                continue;
+            }
+            try {
+                notificationService.send(fan, NotifyType.FOLLOW, "关注的卖家上新了",
+                        "你关注的「" + seller + "」发布了新商品：" + g.getTitle() + "，¥" + g.getPrice().toPlainString(),
+                        RefType.GOODS, g.getId());
+            } catch (RuntimeException e) {
+                redis.delete(key);
+                throw e;
+            }
+            sent++;
+        }
+        return sent;
     }
 }

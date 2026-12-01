@@ -23,6 +23,7 @@ import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +40,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 关注卖家：不能关注自己、重复关注幂等、上新只通知一次 */
+/** 关注卖家：不能关注自己、重复关注幂等、上新对每个粉丝只通知一次、发送失败可重试 */
 @ExtendWith(MockitoExtension.class)
 class FollowServiceTest {
 
@@ -95,21 +96,41 @@ class FollowServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void newGoodsNotifiesFans() {
-        when(ops.setIfAbsent(eq("follow:notify:301"), eq("1"), any(Duration.class))).thenReturn(true);
-        when(followMapper.selectList(any(Wrapper.class))).thenReturn(List.of(fan(1L), fan(2L)));
-        User seller = new User();
-        seller.setNickname("数码小陈");
-        when(userService.require(2048L)).thenReturn(seller);
+        givenFans(1L, 2L);
+        when(ops.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(true);
         assertThat(service.notifyFollowers(goods())).isEqualTo(2);
         verify(notificationService).send(eq(2L), eq(NotifyType.FOLLOW), anyString(), anyString(), any(), eq(301L));
     }
 
     @Test
     void reShelfDoesNotNotifyAgain() {
-        when(ops.setIfAbsent(eq("follow:notify:301"), eq("1"), any(Duration.class))).thenReturn(false);
+        givenFans(1L, 2L);
+        when(ops.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(false);
         assertThat(service.notifyFollowers(goods())).isZero();
         verify(notificationService, never()).send(anyLong(), anyInt(), anyString(), anyString(), any(), any());
+    }
+
+    /** 粉丝 1 已收到、粉丝 2 发送失败：只撤掉粉丝 2 的去重键，重试时只补发粉丝 2 */
+    @Test
+    void sendFailureReleasesOnlyThatFansKey() {
+        givenFans(1L, 2L);
+        when(ops.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(true);
+        // lenient：给粉丝 1 的发送走默认的空实现，严格模式下会被误判为参数不匹配
+        lenient().doThrow(new IllegalStateException("db down")).when(notificationService)
+                .send(eq(2L), anyInt(), anyString(), anyString(), any(), any());
+
+        assertThatThrownBy(() -> service.notifyFollowers(goods())).isInstanceOf(IllegalStateException.class);
+        verify(redis).delete("follow:notify:301:2");
+        verify(redis, never()).delete("follow:notify:301:1");
+    }
+
+    @SuppressWarnings("unchecked")
+    private void givenFans(long... ids) {
+        when(followMapper.selectList(any(Wrapper.class)))
+                .thenReturn(Arrays.stream(ids).mapToObj(FollowServiceTest::fan).toList());
+        User seller = new User();
+        seller.setNickname("数码小陈");
+        when(userService.require(2048L)).thenReturn(seller);
     }
 }
