@@ -14,7 +14,7 @@ from app.config import Settings, get_settings
 from app.deps import Deps, build_deps
 from app.graph.builder import build_graph
 from app.graph.context import RequestContext
-from app.main import build_fallback_llm, build_llm
+from app.llm import build_fallback_llm, build_llm
 
 
 class Agent:

@@ -1,7 +1,8 @@
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.graph.builder import split_for_summary, tool_calls_this_turn
-from app.rag.goods_index import build_filter, embed_text, is_listed, rrf_merge
+from app.rag.fusion import rrf_merge
+from app.rag.goods_index import build_filter, embed_text, is_listed
 from app.ratelimit import check_rate
 from tests.fakes import FakeRedis
 

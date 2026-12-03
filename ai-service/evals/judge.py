@@ -19,7 +19,7 @@ from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.main import build_llm
+from app.llm import build_llm
 from evals.harness import Agent
 from evals.trajectory import extract
 
