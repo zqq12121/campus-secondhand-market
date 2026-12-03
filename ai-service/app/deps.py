@@ -1,4 +1,4 @@
-"""进程级依赖的初始化：FastAPI 的 lifespan、MCP Server、评测脚本共用这一份，不各写各的。"""
+"""进程级依赖的初始化：FastAPI 的 lifespan 和评测脚本共用这一份，不各写各的。"""
 import asyncio
 import logging
 from dataclasses import dataclass

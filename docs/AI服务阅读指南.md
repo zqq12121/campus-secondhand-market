@@ -44,7 +44,7 @@ ai-service/
 │   │   ├── sse.py         图的流式输出 → SSE 事件
 │   │   ├── memory.py      /memory（我的偏好）
 │   │   └── ops.py         /health、/ready、/metrics
-│   ├── deps.py            进程级依赖的装配：Redis、Java 客户端、embedding、重排序、两个索引。FastAPI、MCP、评测共用
+│   ├── deps.py            进程级依赖的装配：Redis、Java 客户端、embedding、重排序、两个索引。FastAPI、评测共用
 │   ├── config.py          全部配置（环境变量 → Settings）
 │   ├── java_client.py     调 Java：统一响应解析、连接重试、熔断器 CircuitBreaker
 │   ├── guard.py           规则式安全防护：输入注入检测、工具结果过滤、输出检查
@@ -52,10 +52,9 @@ ai-service/
 │   ├── metrics.py         Prometheus 指标定义
 │   ├── ratelimit.py       按用户的分钟 / 每日限流
 │   ├── redis_lock.py      Redis 分布式锁 + 选主执行 run_as_leader
-│   ├── mcp_server.py      把 5 个只读工具暴露成 MCP Server
 │   ├── graph/             Agent 层
 │   │   ├── builder.py     系统提示词、LangGraph 状态图
-│   │   ├── tools.py       5 个只读工具（*_impl 是不依赖 LangChain 的实现）
+│   │   ├── tools.py       5 个只读工具
 │   │   ├── drafts.py      2 个写工具：起草 → interrupt() 等用户确认 → 才产生副作用
 │   │   ├── memory.py      长期偏好：5 个槽位、抽取预判、结构化输出
 │   │   ├── images.py      用户图片转 data URL、历史图片换占位
@@ -78,7 +77,7 @@ ai-service/
 ## 3. 分层与依赖方向
 
 ```text
-api/ / mcp_server.py / evals/harness.py         入口：各自建 RequestContext，调同一张图或同一批工具
+api/ / evals/harness.py         入口：各自建 RequestContext，调同一张图或同一批工具
         │
         ▼
 graph/（builder → tools / drafts / memory / images）   Agent：提示词、状态图、工具
@@ -92,11 +91,10 @@ deps.py + config.py                             装配和配置
 
 几条约定，读代码时会反复看到：
 
-1. **依赖只在 `deps.py` 里创建**。`build_deps` 建好 Redis、Java 客户端、模型和索引，FastAPI 的 `lifespan`、MCP Server 的 `default_lifespan`、评测的 `evals/harness.py` 都调用它，不各写一套初始化逻辑。后台同步任务不在 `build_deps` 里，只有 `lifespan.py` 的 `lifespan` 启动它们。
+1. **依赖只在 `deps.py` 里创建**。`build_deps` 建好 Redis、Java 客户端、模型和索引，FastAPI 的 `lifespan` 和评测的 `evals/harness.py` 都调用它，不各写一套初始化逻辑。后台同步任务不在 `build_deps` 里，只有 `lifespan.py` 的 `lifespan` 启动它们。
 2. **运行时上下文放在 `RequestContext` 里**，通过 `config["configurable"]["ctx"]` 传进图，节点和工具用 `get_ctx(config)` 取出来。它刻意做成对象而不是字符串：LangGraph 会把 configurable 里的 str / int 写进 checkpoint 元数据，token 如果以字符串传入，就会被存进 Redis（见 `graph/context.py` 的说明）。
 3. **工具只通过 `ctx` 访问外部**：`ctx.java` 调 Java，`ctx.goods_index`、`ctx.rules_index` 做检索。所以测试只要换掉 `ctx` 里的对象就能隔离外部依赖。
-4. **只读工具写成两层**：`search_goods_impl(ctx, ...)` 是普通的 async 函数，`@tool` 包装的 `search_goods(..., config)` 只负责取出 `ctx` 再调用它。MCP Server 直接调 `*_impl`，两边共享同一份实现和同一份注入过滤（`_dump`）。
-5. **写工具不暴露给 MCP**。它们依赖 LangGraph 的 `interrupt()` 停下来等用户确认，MCP 是一次请求一次返回，没有这套暂停和恢复的机制。
+4. **工具结果统一经 `_dump` 输出**：先用 `redact_untrusted` 过滤卖家、运营写的内容里的疑似注入，再序列化成 JSON 交给模型。
 
 ---
 
@@ -128,18 +126,17 @@ deps.py + config.py                             装配和配置
 | 1 | `config.py`、`deps.py` | 有哪些可配的东西，进程启动时建了哪些对象 | — |
 | 2 | `api/chat.py` 的 `chat` → `stream_chat`，`api/sse.py` 的 `graph_events` | 第 4 节的完整链路，SSE 事件从哪来 | `test_api.py` |
 | 3 | `graph/builder.py`：先读 `SYSTEM_PROMPT`，再读 `build_graph` | 提示词结构、状态图的 6 个节点和边 | `test_graph.py` |
-| 4 | `graph/tools.py` + `graph/context.py` | 工具怎么定义、`ctx` 怎么注入、`*_impl` 两层写法 | `test_m2.py` |
+| 4 | `graph/tools.py` + `graph/context.py` | 工具怎么定义、`ctx` 怎么注入、`get_ctx(config)` 取上下文 | `test_m2.py` |
 | 5 | `rag/goods_index.py` 的 `hybrid_search`，`rag/fusion.py` | 两路召回、RRF、重排、索引增量同步 | `test_units.py`、`test_m5.py` |
 | 6 | `rag/rules_index.py` | 按标题切片、jieba 全文召回、蓝绿重建 | `test_rules_hybrid.py`、`test_multi_instance.py` |
 | 7 | `graph/drafts.py` + `api/chat.py` 的 `resume`、`cancel_pending` | 人工确认：`interrupt()` 暂停、`Command` 恢复 | `test_m3.py` |
 | 8 | `graph/memory.py` + `builder.py` 的 `prepare`、`save_memory` | 摘要压缩、偏好抽取预判、结构化输出 | `test_m2.py`、`test_graph.py` |
 | 9 | `guard.py` + `builder.py` 的 `output_guard` | 输入、工具结果、输出三处防护 | `test_m5.py` |
 | 10 | `observability.py`、`metrics.py` | 回调统计、成本、Prometheus 指标 | `test_observability.py` |
-| 11 | `java_client.py` 的 `CircuitBreaker`、`builder.py` 的 `with_fallback` | 熔断、模型降级 | `test_resilience.py` |
+| 11 | `java_client.py` 的 `CircuitBreaker`、`llm.py` 的 `with_fallback` | 熔断、模型降级 | `test_resilience.py` |
 | 12 | `redis_lock.py` + `lifespan.py` 的 `lifespan` | 分布式锁、选主执行后台同步 | `test_multi_instance.py`、`test_conversation_lock.py` |
-| 13 | `mcp_server.py` | 同一批工具怎么再暴露成 MCP | `test_mcp.py` |
 
-前 4 步读完就能看懂一次普通对话；5～9 步是功能；10～13 步是上线需要的工程化能力，可以按需读。每读完一步，就去对应的测试里看一遍，测试是最直接的用法示例。
+前 4 步读完就能看懂一次普通对话；5～9 步是功能；10～12 步是上线需要的工程化能力，可以按需读。每读完一步，就去对应的测试里看一遍，测试是最直接的用法示例。
 
 ---
 
@@ -176,7 +173,7 @@ START → load_memory → prepare → agent ⇄ tools
 
 ### 6.3 商品检索
 
-`tools.search_goods_impl` → `goods_index.hybrid_search`：
+`tools.search_goods` → `goods_index.hybrid_search`：
 
 1. 用 `asyncio.gather` 并发执行两路召回：`GoodsIndex.vector_search`（Redis HNSW，带校区、分类、价格过滤）和 `java.search_goods`（Java 关键词搜索），各取 20 条。
 2. 任意一路失败就只用另一路的结果。
@@ -189,7 +186,7 @@ START → load_memory → prepare → agent ⇄ tools
 
 ### 6.4 规则问答
 
-`tools.search_rules_impl` → `RulesIndex.search`：
+`tools.search_rules` → `RulesIndex.search`：
 
 1. **切片**（`split_markdown`）：按 `## ` 切节，超过 500 字的再按段落拆分。每片的标题是「文档标题 > 小节标题」，这个标题就是回答末尾注明的出处。
 2. **两路召回**：向量召回，加上 jieba 分词后的全文（BM25）召回。规则里有很多数字和专有词（「15 分钟」「信用分」），向量召回对这些不敏感，全文召回正好补上。领域词在 `DOMAIN_WORDS` 里，虚词在 `STOPWORDS` 里。
@@ -280,7 +277,6 @@ START → load_memory → prepare → agent ⇄ tools
 | `test_conversation_lock.py` | 同一会话的并发请求 |
 | `test_multi_instance.py` | 分布式锁、选主、规则库蓝绿重建 |
 | `test_tei.py` | 外置 TEI 服务（`httpx.MockTransport` 模拟） |
-| `test_mcp.py` | MCP Server 的工具列表、参数 schema、鉴权 |
 | `test_trajectory.py` | 验证评测里的轨迹判定函数本身是对的 |
 
 ### 评测（`evals/`）
@@ -297,8 +293,8 @@ START → load_memory → prepare → agent ⇄ tools
 
 | 想做什么 | 改哪里 | 别忘了 |
 | --- | --- | --- |
-| 加一个只读工具 | `graph/tools.py`：写 `xxx_impl(ctx, ...)`，再用 `@tool` 包一层，结果用 `_dump` 输出；加进 `TOOLS` 和 `READ_ONLY_TOOLS` | `mcp_server.py` 里同步暴露（`test_mcp.py` 按 `READ_ONLY_TOOLS` 核对两边的参数 schema）；前端 `stores/assistant.ts` 的 `TOOL_LABELS` 加中文提示；`trajectory.jsonl` 加约束用例 |
-| 加一个写工具 | `graph/drafts.py`：校验 → `interrupt()` → 白名单应用修改 → 再校验 → 写操作 | 写操作必须在 `interrupt()` 之后；不要加进 MCP；前端 `ConfirmCard.vue` 支持新的 `kind` |
+| 加一个只读工具 | `graph/tools.py`：用 `@tool` 定义，`get_ctx(config)` 取上下文，结果用 `_dump` 输出；加进 `TOOLS` | 前端 `stores/assistant.ts` 的 `TOOL_LABELS` 加中文提示；`trajectory.jsonl` 加约束用例 |
+| 加一个写工具 | `graph/drafts.py`：校验 → `interrupt()` → 白名单应用修改 → 再校验 → 写操作 | 写操作必须在 `interrupt()` 之后；前端 `ConfirmCard.vue` 支持新的 `kind` |
 | 改提示词 | `graph/builder.py` 的 `SYSTEM_PROMPT` | 固定内容放前面，每次请求才变的放末尾（缓存命中）；改完跑评测 |
 | 加平台规则 | `knowledge/*.md`，按 `## ` 分节 | 本地运行时不用重启，10 分钟内自动重建；Docker 部署时 `knowledge/` 打包在镜像里，要重新构建镜像。重要规则在 `rules.jsonl` 加用例 |
 | 换模型 / 加备用模型 | `.env`：`DEEPSEEK_MODEL`、`FALLBACK_*` | 换模型前确认它支持识图和工具调用 |
