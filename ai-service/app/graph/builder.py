@@ -9,11 +9,10 @@ START → load_memory → prepare → agent ⇄ tools → output_guard → save_
 """
 import logging
 
-import openai
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage,
                                      ToolMessage)
-from langchain_core.runnables import Runnable, RunnableConfig
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -26,8 +25,8 @@ from app.graph.images import prepare_for_model
 from app.graph.memory import extract_and_save, format_profile, load_profile, memory_extractor, should_extract
 from app.graph.tools import TOOLS
 from app.guard import check_output, shingles
+from app.llm import with_fallback
 from app.metrics import GUARD_TRIGGERS
-from app.observability import FALLBACK_TAG
 
 log = logging.getLogger(__name__)
 
@@ -79,15 +78,6 @@ SUMMARY_PROMPT = """把下面的对话压缩成一段不超过 300 字的中文�
 
 
 PROMPT_SHINGLES = shingles(SYSTEM_PROMPT)
-
-# 只有下游故障才切备用模型：超时 / 连接失败、429、5xx。参数错误、鉴权失败换个模型也没用，直接报错
-FALLBACK_ERRORS = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
-
-
-def with_fallback(primary: Runnable, fallback: Runnable | None) -> Runnable:
-    if fallback is None:
-        return primary
-    return primary.with_fallbacks([fallback.with_config(tags=[FALLBACK_TAG])], exceptions_to_handle=FALLBACK_ERRORS)
 
 
 class State(MessagesState):

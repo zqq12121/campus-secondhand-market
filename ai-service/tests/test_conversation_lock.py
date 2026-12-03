@@ -6,9 +6,11 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
+from app.api.chat import release_lock, stream_chat
 from app.graph.builder import build_graph
-from app.main import AppState, app, release_lock, stream_chat
+from app.main import app
 from app.redis_lock import RedisLock
+from app.state import AppState
 from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 

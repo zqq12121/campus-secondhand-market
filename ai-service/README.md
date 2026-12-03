@@ -14,7 +14,16 @@ Python 3.11 + FastAPI + LangGraph + DeepSeek。独立部署，Java 后端无需�
 
 ```
 app/
-├── main.py            # FastAPI：/chat 与 /resume（SSE）、/memory（我的偏好）、/health、/ready、/metrics
+├── main.py            # 创建 FastAPI 应用、挂路由
+├── lifespan.py        # 启动装配：依赖、checkpointer / Store、图；选主跑索引同步
+├── state.py           # AppState：进程级依赖 + 分类 / 校区缓存
+├── llm.py             # 主模型、备用模型与故障降级组合
+├── api/
+│   ├── auth.py        # 登录校验依赖（读 Redis 会话、取用户资料）
+│   ├── chat.py        # /chat 与 /resume：限流、会话锁、取消待确认、指标与 chat_trace
+│   ├── sse.py         # 图的流式输出 → SSE 事件（token / revise / tool / goods / listing / confirm）
+│   ├── memory.py      # /memory（我的偏好）
+│   └── ops.py         # /health、/ready、/metrics
 ├── config.py          # 全部配置走环境变量（见仓库根目录 .env.example）
 ├── deps.py            # 进程级依赖初始化（Redis、Java、模型、索引），lifespan / 评测共用
 ├── java_client.py     # 带用户 token 调 Java /api/v1
@@ -27,6 +36,7 @@ app/
 ├── rag/
 │   ├── embedder.py    # bge-small-zh：本地模型或外置 TEI 服务
 │   ├── reranker.py    # bge-reranker-base（cross-encoder）：本地模型或外置 TEI 服务
+│   ├── fusion.py      # 两套混合检索共用：多路召回单路降级、RRF 合并、重排失败保持原顺序
 │   ├── goods_index.py # MySQL 增量同步 → Redis 向量索引；向量 + 关键词 RRF 混合检索，再重排
 │   └── rules_index.py # knowledge/*.md + 上线公告 → 按二级标题切片 → Redis 索引（蓝绿重建）；向量 + jieba 全文召回，RRF 合并后重排
 └── graph/

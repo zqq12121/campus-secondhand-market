@@ -26,18 +26,14 @@ from redisvl.schema import IndexSchema
 
 from app.java_client import JavaClient
 from app.rag.embedder import Embedder
-from app.rag.goods_index import rrf_merge
-from app.rag.reranker import Reranker, rerank
+from app.rag.fusion import gather_lenient, rerank_or_keep, rrf_merge
+from app.rag.reranker import Reranker
 
 log = logging.getLogger(__name__)
 
 KNOWLEDGE_DIR = pathlib.Path(__file__).resolve().parents[2] / "knowledge"
 # 当前版本指针，值是内容 hash 的前 8 位
 POINTER_KEY = "ai:rules_index:current"
-# 蓝绿改造前的固定索引和 hash 键，首次蓝绿重建后删除
-LEGACY_INDEX = "ai_rules"
-LEGACY_PREFIX = "ai:rules"
-LEGACY_HASH_KEY = "ai:rules_index:hash"
 # 索引 schema 变化时加 1：版本号算进内容 hash，保证 schema 变了会重建
 SCHEMA_VERSION = 2
 MAX_CHUNK_CHARS = 500
@@ -186,10 +182,6 @@ class RulesIndex:
         await self._redis.set(POINTER_KEY, version)
         if current and current != version:
             await self._versioned(current).delete(drop=True)
-        legacy = self._open(LEGACY_INDEX, LEGACY_PREFIX)
-        if await legacy.exists():
-            await legacy.delete(drop=True)
-            await self._redis.delete(LEGACY_HASH_KEY)
         log.info("规则知识库重建：%d 个片段，版本 %s → %s", len(chunks), current, version)
         return True
 
@@ -229,20 +221,9 @@ class RulesIndex:
     async def search(self, question: str, top_k: int = 5) -> list[dict[str, Any]]:
         """向量 + 全文各召回 n 条，RRF 合并；有重排序模型时对合并后的前 n 条重排。任意一路失败就只用另一路。"""
         n = top_k * RERANK_FACTOR if self.reranker else top_k
-        vec_res, kw_res = await asyncio.gather(self.vector_search(question, n), self.keyword_search(question, n),
-                                               return_exceptions=True)
-        if isinstance(vec_res, Exception):
-            log.warning("规则向量召回失败，仅用关键词结果: %s", vec_res)
-            vec_res = []
-        if isinstance(kw_res, Exception):
-            log.warning("规则关键词召回失败，仅用向量结果: %s", kw_res)
-            kw_res = []
+        vec_res, kw_res = await gather_lenient(self.vector_search(question, n), self.keyword_search(question, n),
+                                               labels=("规则向量召回", "规则关键词召回"))
         docs = {d["chunk_id"]: d for d in [*kw_res, *vec_res]}
         hits = [docs[c] for c in rrf_merge([d["chunk_id"] for d in vec_res], [d["chunk_id"] for d in kw_res])[:n]]
-        if self.reranker is not None and len(hits) > 1:
-            try:
-                order = await rerank(self.reranker, question, [f"{d['title']}\n{d['content']}" for d in hits])
-                hits = [hits[i] for i in order]
-            except Exception as e:
-                log.warning("规则重排序失败，使用 RRF 顺序: %s", e)
+        hits = await rerank_or_keep(self.reranker, question, hits, lambda d: f"{d['title']}\n{d['content']}")
         return [{"source": d["title"], "content": d["content"]} for d in hits[:top_k]]

@@ -9,7 +9,8 @@ from langgraph.store.memory import InMemoryStore
 
 from app.graph.builder import build_graph
 from app.graph.drafts import reference_price
-from app.main import AppState, app
+from app.main import app
+from app.state import AppState
 from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, goods, settings, logged_in_redis
 
 H = {"Cookie": "CT_SESSION=good"}

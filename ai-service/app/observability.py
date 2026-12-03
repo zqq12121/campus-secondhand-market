@@ -17,7 +17,7 @@ from langgraph.errors import GraphInterrupt
 
 from app.config import Settings
 
-# 备用模型的调用带这个 tag（见 app.graph.builder.with_fallback），据此在 chat_trace 里标出降级
+# 备用模型的调用带这个 tag（见 app.llm.with_fallback），据此在 chat_trace 里标出降级
 FALLBACK_TAG = "llm_fallback"
 
 

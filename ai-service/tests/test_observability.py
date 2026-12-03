@@ -13,9 +13,10 @@ from prometheus_client import REGISTRY
 
 from app.graph.builder import PROMPT_SHINGLES, SYSTEM_PROMPT, _format_ctx, build_graph
 from app.guard import LEAK_REPLACEMENT, check_output
-from app.main import AppState, app
+from app.main import app
 from app.metrics import observe_trace
 from app.observability import TraceCollector
+from app.state import AppState
 from tests.fakes import FakeIndex, FakeJava, InMemoryRulesIndex, ScriptedModel, call, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 

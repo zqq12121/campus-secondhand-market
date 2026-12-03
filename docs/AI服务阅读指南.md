@@ -34,7 +34,16 @@ ai-service :8090 ──── 转发会话 Cookie ────► Java 后端 :8
 ```text
 ai-service/
 ├── app/
-│   ├── main.py            HTTP 层：FastAPI 路由、鉴权、限流、会话锁、SSE 事件转换、/memory、/health、/ready、/metrics
+│   ├── main.py            创建 FastAPI 应用、挂路由
+│   ├── lifespan.py        启动装配：依赖、checkpointer / Store、图；选主跑后台索引同步
+│   ├── state.py           AppState：进程级依赖 + 分类 / 校区缓存
+│   ├── llm.py             主模型、备用模型、模型降级组合
+│   ├── api/               HTTP 层
+│   │   ├── auth.py        鉴权依赖 current_user / current_profile
+│   │   ├── chat.py        /chat、/resume：限流、会话锁、取消待确认、指标与 chat_trace
+│   │   ├── sse.py         图的流式输出 → SSE 事件
+│   │   ├── memory.py      /memory（我的偏好）
+│   │   └── ops.py         /health、/ready、/metrics
 │   ├── deps.py            进程级依赖的装配：Redis、Java 客户端、embedding、重排序、两个索引。FastAPI、MCP、评测共用
 │   ├── config.py          全部配置（环境变量 → Settings）
 │   ├── java_client.py     调 Java：统一响应解析、连接重试、熔断器 CircuitBreaker
@@ -45,7 +54,7 @@ ai-service/
 │   ├── redis_lock.py      Redis 分布式锁 + 选主执行 run_as_leader
 │   ├── mcp_server.py      把 5 个只读工具暴露成 MCP Server
 │   ├── graph/             Agent 层
-│   │   ├── builder.py     系统提示词、LangGraph 状态图、模型降级组合
+│   │   ├── builder.py     系统提示词、LangGraph 状态图
 │   │   ├── tools.py       5 个只读工具（*_impl 是不依赖 LangChain 的实现）
 │   │   ├── drafts.py      2 个写工具：起草 → interrupt() 等用户确认 → 才产生副作用
 │   │   ├── memory.py      长期偏好：5 个槽位、抽取预判、结构化输出
@@ -54,6 +63,7 @@ ai-service/
 │   └── rag/               检索层
 │       ├── embedder.py    本地 bge-small-zh，或外置 TEI 服务
 │       ├── reranker.py    本地 bge-reranker-base，或外置 TEI 服务
+│       ├── fusion.py      两套混合检索共用：单路降级、RRF 合并、重排失败保持原顺序
 │       ├── goods_index.py 商品：MySQL 增量同步 → Redis 向量索引；向量 + Java 关键词 RRF 混合，再重排
 │       └── rules_index.py 规则：knowledge/*.md + 公告切片；向量 + jieba 全文 RRF 混合，再重排；蓝绿重建
 ├── knowledge/             平台规则知识库（5 个 Markdown，按 ## 切片）
@@ -68,7 +78,7 @@ ai-service/
 ## 3. 分层与依赖方向
 
 ```text
-main.py / mcp_server.py / evals/harness.py     入口：各自建 RequestContext，调同一张图或同一批工具
+api/ / mcp_server.py / evals/harness.py         入口：各自建 RequestContext，调同一张图或同一批工具
         │
         ▼
 graph/（builder → tools / drafts / memory / images）   Agent：提示词、状态图、工具
@@ -82,7 +92,7 @@ deps.py + config.py                             装配和配置
 
 几条约定，读代码时会反复看到：
 
-1. **依赖只在 `deps.py` 里创建**。`build_deps` 建好 Redis、Java 客户端、模型和索引，FastAPI 的 `lifespan`、MCP Server 的 `default_lifespan`、评测的 `evals/harness.py` 都调用它，不各写一套初始化逻辑。后台同步任务不在 `build_deps` 里，只有 `main.py` 的 `lifespan` 启动它们。
+1. **依赖只在 `deps.py` 里创建**。`build_deps` 建好 Redis、Java 客户端、模型和索引，FastAPI 的 `lifespan`、MCP Server 的 `default_lifespan`、评测的 `evals/harness.py` 都调用它，不各写一套初始化逻辑。后台同步任务不在 `build_deps` 里，只有 `lifespan.py` 的 `lifespan` 启动它们。
 2. **运行时上下文放在 `RequestContext` 里**，通过 `config["configurable"]["ctx"]` 传进图，节点和工具用 `get_ctx(config)` 取出来。它刻意做成对象而不是字符串：LangGraph 会把 configurable 里的 str / int 写进 checkpoint 元数据，token 如果以字符串传入，就会被存进 Redis（见 `graph/context.py` 的说明）。
 3. **工具只通过 `ctx` 访问外部**：`ctx.java` 调 Java，`ctx.goods_index`、`ctx.rules_index` 做检索。所以测试只要换掉 `ctx` 里的对象就能隔离外部依赖。
 4. **只读工具写成两层**：`search_goods_impl(ctx, ...)` 是普通的 async 函数，`@tool` 包装的 `search_goods(..., config)` 只负责取出 `ctx` 再调用它。MCP Server 直接调 `*_impl`，两边共享同一份实现和同一份注入过滤（`_dump`）。
@@ -92,7 +102,7 @@ deps.py + config.py                             装配和配置
 
 ## 4. 一个 /chat 请求是怎么走完的
 
-以「贝克兰德 100 元以内的台灯」为例，入口是 `main.py` 的 `chat`：
+以「贝克兰德 100 元以内的台灯」为例，入口是 `api/chat.py` 的 `chat`：
 
 1. **鉴权**：`current_user` 依赖取 Cookie `CT_SESSION`，读 Redis 里的会话（`app/session.py`），读不到就 401，不调 Java。`/chat`、`/resume` 还要用户资料，`current_profile` 再带这个 Cookie 调 `java.get_me`；Java 熔断中返回 503。`/memory` 只需要用户 ID，完全不经过 Java。
 2. **校验图片**：`images` 里的地址必须以 `UPLOAD_PUBLIC_BASE_URL` 开头，否则返回 400，防止服务器被诱导去访问内网地址（SSRF）。
@@ -116,17 +126,17 @@ deps.py + config.py                             装配和配置
 | 步骤 | 读什么 | 学到什么 | 对照的测试 |
 | --- | --- | --- | --- |
 | 1 | `config.py`、`deps.py` | 有哪些可配的东西，进程启动时建了哪些对象 | — |
-| 2 | `main.py` 的 `chat` → `stream_chat` | 第 4 节的完整链路，SSE 事件从哪来 | `test_api.py` |
+| 2 | `api/chat.py` 的 `chat` → `stream_chat`，`api/sse.py` 的 `graph_events` | 第 4 节的完整链路，SSE 事件从哪来 | `test_api.py` |
 | 3 | `graph/builder.py`：先读 `SYSTEM_PROMPT`，再读 `build_graph` | 提示词结构、状态图的 6 个节点和边 | `test_graph.py` |
 | 4 | `graph/tools.py` + `graph/context.py` | 工具怎么定义、`ctx` 怎么注入、`*_impl` 两层写法 | `test_m2.py` |
-| 5 | `rag/goods_index.py` 的 `hybrid_search`、`rrf_merge` | 两路召回、RRF、重排、索引增量同步 | `test_units.py`、`test_m5.py` |
+| 5 | `rag/goods_index.py` 的 `hybrid_search`，`rag/fusion.py` | 两路召回、RRF、重排、索引增量同步 | `test_units.py`、`test_m5.py` |
 | 6 | `rag/rules_index.py` | 按标题切片、jieba 全文召回、蓝绿重建 | `test_rules_hybrid.py`、`test_multi_instance.py` |
-| 7 | `graph/drafts.py` + `main.py` 的 `resume`、`cancel_pending` | 人工确认：`interrupt()` 暂停、`Command` 恢复 | `test_m3.py` |
+| 7 | `graph/drafts.py` + `api/chat.py` 的 `resume`、`cancel_pending` | 人工确认：`interrupt()` 暂停、`Command` 恢复 | `test_m3.py` |
 | 8 | `graph/memory.py` + `builder.py` 的 `prepare`、`save_memory` | 摘要压缩、偏好抽取预判、结构化输出 | `test_m2.py`、`test_graph.py` |
 | 9 | `guard.py` + `builder.py` 的 `output_guard` | 输入、工具结果、输出三处防护 | `test_m5.py` |
 | 10 | `observability.py`、`metrics.py` | 回调统计、成本、Prometheus 指标 | `test_observability.py` |
 | 11 | `java_client.py` 的 `CircuitBreaker`、`builder.py` 的 `with_fallback` | 熔断、模型降级 | `test_resilience.py` |
-| 12 | `redis_lock.py` + `main.py` 的 `lifespan` | 分布式锁、选主执行后台同步 | `test_multi_instance.py`、`test_conversation_lock.py` |
+| 12 | `redis_lock.py` + `lifespan.py` 的 `lifespan` | 分布式锁、选主执行后台同步 | `test_multi_instance.py`、`test_conversation_lock.py` |
 | 13 | `mcp_server.py` | 同一批工具怎么再暴露成 MCP | `test_mcp.py` |
 
 前 4 步读完就能看懂一次普通对话；5～9 步是功能；10～13 步是上线需要的工程化能力，可以按需读。每读完一步，就去对应的测试里看一遍，测试是最直接的用法示例。
@@ -157,7 +167,7 @@ START → load_memory → prepare → agent ⇄ tools
 
 1. 模型调用 `drafts.draft_want_post`。工具先校验，再 `interrupt({"kind": "want_post", "draft": ...})`，图在这里暂停，状态存进 checkpoint。
 2. `stream_chat` 在 `updates` 里收到 `__interrupt__`，转成 `confirm` 事件，`done` 里带 `pending: true`。
-3. 用户确认后，前端调 `/resume`，`main.resume` 构造 `Command(resume={interruptId: {decision, edits}})` 继续执行图。
+3. 用户确认后，前端调 `/resume`，`api/chat.py` 的 `resume` 构造 `Command(resume={interruptId: {decision, edits}})` 继续执行图。
 4. 工具里 `interrupt()` 返回用户的决定 → `apply_edits` 只接受白名单字段 → **重新校验** → 调 Java `POST /wants`。
 
 **最关键的一点**：恢复时 LangGraph 会**从头重新执行**整个 tools 节点，`interrupt()` 之前的代码会再跑一遍。所以 `interrupt()` 之前只能放校验和只读查询，写操作一律放在它之后（`drafts.py` 文件开头的说明）。
@@ -175,7 +185,7 @@ START → load_memory → prepare → agent ⇄ tools
 
 索引同步在 `GoodsIndex.sync_once`：按水位线拉取 `updated_at >= 上次时间` 的行，在售的写入索引，下架或卖出的删掉。比较用 `>=`，同一秒内的更新不会漏，重复处理也是幂等的。
 
-索引可能比实际状态晚几分钟，所以提示词要求推荐前必须调 `get_goods_detail` 实时核实，只有核实过、可购买的商品才会被 `main.goods_card` 推成卡片。检索负责召回，核实负责保证正确。
+索引可能比实际状态晚几分钟，所以提示词要求推荐前必须调 `get_goods_detail` 实时核实，只有核实过、可购买的商品才会被 `api/sse.py` 的 `goods_card` 推成卡片。检索负责召回，核实负责保证正确。
 
 ### 6.4 规则问答
 
@@ -199,7 +209,7 @@ START → load_memory → prepare → agent ⇄ tools
 - `split_for_summary` 的切点必须落在用户消息上，保证一个 tool_call 和它的结果不会被拆开。
 - `should_extract` 是零成本的预判：用户消息里有「平时、预算、以后、不要……」这类信号词才调用模型抽取，普通的找物、问规则直接跳过，省一次模型调用。词表宁宽勿窄，多调一次没有副作用，漏抽就丢了用户说过的偏好。
 - 抽取用结构化输出（`with_structured_output(MemoryUpdate, method="function_calling")`），再由 `clean_update` 过滤掉白名单以外的槽位，模型想记手机号也会被丢弃。
-- 用户可以在「我的偏好」页查看和删除，对应 `main.py` 的三个 `/memory` 接口。
+- 用户可以在「我的偏好」页查看和删除，对应 `api/memory.py` 的三个 `/memory` 接口。
 
 ### 6.6 识图
 
@@ -211,13 +221,13 @@ START → load_memory → prepare → agent ⇄ tools
 
 | 关注点 | 代码位置 | 要点 |
 | --- | --- | --- |
-| 输入注入检测 | `guard.is_injection`，`main.chat` 里调用 | 命中直接拒答，不进模型 |
+| 输入注入检测 | `guard.is_injection`，`api/chat.py` 的 `chat` 里调用 | 命中直接拒答，不进模型 |
 | 间接注入（工具结果） | `guard.redact_untrusted`，在 `tools._dump` 里统一调用 | 所有只读工具的返回值都经过这里，商品描述里的指令整句替换掉 |
 | 输出检查 | `guard.check_output`，`builder` 的 `output_guard` 节点 | 提示词泄露整段替换，手机号和身份证号打码，发 `revise` 事件 |
 | 限流 | `ratelimit.check_rate` | Redis `INCR` + `EXPIRE` 固定窗口，每分钟和每天（东八区自然日）两档 |
-| 会话互斥 | `main.lock_conversation` / `release_lock` | 同一会话同时只处理一个请求，锁覆盖整个 SSE 流，客户端断开也会释放 |
-| 后台任务选主 | `redis_lock.run_as_leader`，`main.lifespan` 里启动 | 多实例时只有持锁实例同步索引；续期失败立即停止 |
-| 模型降级 | `builder.with_fallback`，`main.build_fallback_llm` | 只在超时、429、5xx 时切到备用模型；主、备模型各自 `bind_tools` 再组合 |
+| 会话互斥 | `api/chat.py` 的 `lock_conversation` / `release_lock` | 同一会话同时只处理一个请求，锁覆盖整个 SSE 流，客户端断开也会释放 |
+| 后台任务选主 | `redis_lock.run_as_leader`，`lifespan.py` 里启动 | 多实例时只有持锁实例同步索引；续期失败立即停止 |
+| 模型降级 | `llm.with_fallback`，`llm.build_fallback_llm` | 只在超时、429、5xx 时切到备用模型；主、备模型各自 `bind_tools` 再组合 |
 | Java 熔断 | `java_client.CircuitBreaker` | 连续失败 5 次熔断 30 秒，之后半开放行一个试探请求；只有 5xx 和网络错误算失败 |
 | 链路统计 | `observability.TraceCollector` | 每个请求一个实例，经 `config["callbacks"]` 传进图，统计每次模型和工具调用 |
 | 指标 | `metrics.py`，`/api/v1/ai/metrics` | 标签只用取值有限的维度，不用用户 id 和会话 id，避免时间序列数无限增长 |
@@ -294,6 +304,6 @@ START → load_memory → prepare → agent ⇄ tools
 | 换模型 / 加备用模型 | `.env`：`DEEPSEEK_MODEL`、`FALLBACK_*` | 换模型前确认它支持识图和工具调用 |
 | 换 embedding 模型 | `.env`：`EMBEDDING_MODEL` 或 `EMBEDDING_SERVICE_URL` | 删除 `ai_goods` 索引和水位线（第 8 节） |
 | 加一个偏好槽位 | `graph/memory.py` 的 `SLOTS`，必要时补 `PREFERENCE_SIGNALS` | 抽取提示词里的槽位说明（`EXTRACT_PROMPT` 的规则）；`test_m2.py`。前端偏好页的名称取自接口返回的 `label`，不用改 |
-| 加一种 SSE 事件 | `main.stream_chat` 里产出 | 前端 `assistant/api.ts` 的 `StreamEvent` 类型和 `stores/assistant.ts` 的处理分支；README 的事件表 |
+| 加一种 SSE 事件 | `api/sse.py` 的 `graph_events` 里产出 | 前端 `assistant/api.ts` 的 `StreamEvent` 类型和 `stores/assistant.ts` 的处理分支；README 的事件表 |
 | 加一个配置项 | `config.py` 的 `Settings` 加字段（自动读对应的大写环境变量） | 仓库根目录 `.env.example` 加说明 |
 | 加一条注入规则 | `guard.py` 的 `INJECTION_PATTERNS`（只针对工具结果的放 `TOOL_ONLY_PATTERNS`） | 在 `test_m5.py` 里同时加正例和不该误判的反例 |

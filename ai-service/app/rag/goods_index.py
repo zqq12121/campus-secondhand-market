@@ -16,14 +16,14 @@ from redisvl.schema import IndexSchema
 from app.config import Settings
 from app.java_client import JavaClient
 from app.rag.embedder import Embedder
-from app.rag.reranker import Reranker, rerank
+from app.rag.fusion import gather_lenient, rerank_or_keep, rrf_merge
+from app.rag.reranker import Reranker
 
 log = logging.getLogger(__name__)
 
 PREFIX = "ai:goods"
 WATERMARK_KEY = "ai:goods_index:watermark"
 ON_SALE = 2
-RRF_K = 60
 # RRF 合并后取前多少条交给重排序；越多越准、越慢（CPU 上 30 条约几百毫秒）
 RERANK_CANDIDATES = 30
 RETURN_FIELDS = ["goods_id", "title", "price", "campus_id", "campus_name", "category_name", "cover_url", "condition_level"]
@@ -84,15 +84,6 @@ def build_filter(campus_id: str | None, category_id: str | None,
     for p in parts[1:]:
         expr = expr & p
     return expr
-
-
-def rrf_merge(*ranked: list[str], k: int = RRF_K) -> list[str]:
-    """Reciprocal Rank Fusion：每路排名 r 贡献 1/(k+r)，按总分降序。"""
-    scores: dict[str, float] = {}
-    for ids in ranked:
-        for rank, gid in enumerate(ids, start=1):
-            scores[gid] = scores.get(gid, 0.0) + 1.0 / (k + rank)
-    return sorted(scores, key=lambda g: scores[g], reverse=True)
 
 
 class GoodsIndex:
@@ -179,16 +170,11 @@ async def hybrid_search(index: GoodsIndex, java: JavaClient, token: str, query: 
                         top_k: int = 20, limit: int = 10) -> list[dict[str, Any]]:
     """向量 topK + Java 关键词 topK，RRF 合并；有重排序模型时对前 RERANK_CANDIDATES 条重排，取 limit 条。"""
     flt = build_filter(campus_id, category_id, min_price, max_price)
-    vec_task = index.vector_search(query, flt, top_k)
-    kw_task = java.search_goods(token, keyword=query[:30], campusId=campus_id, categoryId=category_id,
-                                priceMin=min_price, priceMax=max_price, size=top_k)
-    vec_res, kw_res = await asyncio.gather(vec_task, kw_task, return_exceptions=True)
-    if isinstance(vec_res, Exception):
-        log.warning("向量检索失败，仅用关键词结果: %s", vec_res)
-        vec_res = []
-    if isinstance(kw_res, Exception):
-        log.warning("关键词检索失败，仅用向量结果: %s", kw_res)
-        kw_res = []
+    vec_res, kw_res = await gather_lenient(
+        index.vector_search(query, flt, top_k),
+        java.search_goods(token, keyword=query[:30], campusId=campus_id, categoryId=category_id,
+                          priceMin=min_price, priceMax=max_price, size=top_k),
+        labels=("商品向量检索", "商品关键词检索"))
 
     cards: dict[str, dict[str, Any]] = {}
     for d in vec_res:
@@ -200,11 +186,6 @@ async def hybrid_search(index: GoodsIndex, java: JavaClient, token: str, query: 
                           "campusName": g.get("campusName"), "coverUrl": g.get("coverUrl"),
                           "conditionLevel": g.get("conditionLevel")}
     merged = rrf_merge([d["goods_id"] for d in vec_res], [g["id"] for g in kw_res])
-    if index.reranker is not None and len(merged) > 1:
-        candidates = merged[:RERANK_CANDIDATES]
-        try:
-            order = await rerank(index.reranker, query, [rerank_text(cards[g]) for g in candidates])
-            merged = [candidates[i] for i in order]
-        except Exception as e:
-            log.warning("重排序失败，使用 RRF 顺序: %s", e)
-    return [cards[gid] for gid in merged[:limit]]
+    candidates = merged[:RERANK_CANDIDATES] if index.reranker is not None else merged
+    ranked = await rerank_or_keep(index.reranker, query, candidates, lambda g: rerank_text(cards[g]))
+    return [cards[gid] for gid in ranked[:limit]]

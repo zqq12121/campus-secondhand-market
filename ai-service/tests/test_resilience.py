@@ -12,7 +12,9 @@ from langgraph.store.memory import InMemoryStore
 
 from app.graph.builder import build_graph
 from app.java_client import CircuitBreaker, JavaApiError, JavaAuthError, JavaClient
-from app.main import AppState, app, build_fallback_llm, build_llm
+from app.llm import build_fallback_llm, build_llm
+from app.main import app
+from app.state import AppState
 from tests.fakes import FakeIndex, FakeJava, ScriptedModel, call, goods, make_ctx, settings, logged_in_redis
 from tests.test_api import client, parse_sse
 
